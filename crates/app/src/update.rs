@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
 
-pub const UPDATE_URL: &str = "https://github.com/jmolinap2/holos-server-desk-releases/releases/download/latest/version.json";
+pub const UPDATE_URL: &str = "https://github.com/jmolinap2/Holos-Server-Desk/releases/download/latest/version.json";
 
 /// versionCode de esta compilación (lo fija el CI con HOLOS_VERSION_CODE; 0 en compilaciones locales).
 pub fn current_version_code() -> u64 {

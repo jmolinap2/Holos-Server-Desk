@@ -2,7 +2,7 @@ name: Android Release
 
 # Con cada push a main compila el APK, lo firma con la clave estándar del usuario
 # (secreto ANDROID_DEBUG_KEYSTORE_B64, la misma convención de NuvTune y PrivateSandbox) y lo publica
-# en el release fijo `latest` del repo público de releases, junto con version.json.
+# en el release fijo `latest` de este mismo repo (público), junto con version.json.
 # La app instalada consulta ese version.json y ofrece actualizar.
 
 on:
@@ -11,14 +11,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-release
   cancel-in-progress: true
-
-env:
-  RELEASES_REPO: jmolinap2/holos-server-desk-releases
 
 jobs:
   android:
@@ -87,16 +84,15 @@ jobs:
             '{versionCode:$c,versionName:$n,apkUrl:$u,sha256:$s,notes:$no,commit:$cm}' > version.json
           cat version.json
 
-      - name: Publicar en el repo de releases
+      - name: Publicar en GitHub Releases
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          test -n "$GH_TOKEN" || { echo "::error::Falta el secreto RELEASES_TOKEN"; exit 1; }
-          gh release view latest -R "$RELEASES_REPO" >/dev/null 2>&1 \
-            || gh release create latest -R "$RELEASES_REPO" --title "Última versión" --notes "Canal de actualización (automático)."
-          gh release upload latest "holos-$CODE.apk" -R "$RELEASES_REPO" --clobber
-          gh release upload latest version.json -R "$RELEASES_REPO" --clobber
+          gh release view latest >/dev/null 2>&1 \
+            || gh release create latest --title "Última versión" --notes "Canal de actualización (automático)."
+          gh release upload latest "holos-$CODE.apk" --clobber
+          gh release upload latest version.json --clobber
 
       - name: Verificar lo publicado
         run: |
-          curl -fsSL "https://github.com/$RELEASES_REPO/releases/download/latest/version.json?c=$(date +%s)" | jq -e ".versionCode == $CODE"
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/latest/version.json?c=$(date +%s)" | jq -e ".versionCode == $CODE"
