@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, LineEdit, TextEdit } from "std-widgets.slint";
 
 export struct SnapshotRow {
     title: string,
@@ -48,9 +48,61 @@ export component MainWindow inherits Window {
     in property <string> schedule-text: "—";
     in property <[SnapshotRow]> snapshots: [];
     in property <string> log-text: "";
+    in-out property <bool> show-settings: false;
+    in-out property <string> cfg-host;
+    in-out property <string> cfg-port;
+    in-out property <string> cfg-user;
+    in-out property <string> cfg-fingerprint;
+    in property <string> public-key;
+    in property <string> settings-message;
     callback refresh();
+    callback generate-key();
+    callback save-settings();
 
-    VerticalLayout {
+    if show-settings: VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            Text { text: "Ajustes"; color: #f2f4fa; font-size: 20px; font-weight: 700; }
+            Rectangle {
+                width: 84px; height: 34px; background: #2a3147; border-radius: 10px;
+                Text { text: "Cerrar"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.show-settings = false; } }
+            }
+        }
+        ScrollView {
+            VerticalLayout {
+                spacing: 8px;
+                Text { text: "Servidor (IP de la LAN o de Tailscale)"; color: #8d96b0; font-size: 12px; }
+                LineEdit { text <=> root.cfg-host; placeholder-text: "192.168.1.76"; }
+                Text { text: "Puerto SSH de Debian"; color: #8d96b0; font-size: 12px; }
+                LineEdit { text <=> root.cfg-port; placeholder-text: "2222"; input-type: number; }
+                Text { text: "Usuario"; color: #8d96b0; font-size: 12px; }
+                LineEdit { text <=> root.cfg-user; placeholder-text: "yisus"; }
+                Text { text: "Huella del servidor (obligatoria)"; color: #8d96b0; font-size: 12px; }
+                LineEdit { text <=> root.cfg-fingerprint; placeholder-text: "SHA256:..."; }
+                Text { text: "Clave de este dispositivo"; color: #8d96b0; font-size: 12px; }
+                Rectangle {
+                    height: 38px; background: #2a3147; border-radius: 10px;
+                    Text { text: "Generar / mostrar clave pública"; color: white; font-size: 13px; font-weight: 600;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.generate-key(); } }
+                }
+                TextEdit { text: root.public-key; read-only: true; height: 110px; wrap: word-wrap; }
+                Text { text: "Autoriza esta línea en el servidor (authorized_keys). La clave privada no sale del dispositivo.";
+                       color: #8d96b0; font-size: 11px; wrap: word-wrap; }
+                Rectangle {
+                    height: 42px; background: #5b7cff; border-radius: 10px;
+                    Text { text: "Guardar y conectar"; color: white; font-size: 14px; font-weight: 700;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.save-settings(); } }
+                }
+                Text { text: root.settings-message; color: #ffb44d; font-size: 12px; wrap: word-wrap; }
+            }
+        }
+    }
+
+    if !show-settings: VerticalLayout {
         padding: 16px;
         spacing: 12px;
 
@@ -59,6 +111,11 @@ export component MainWindow inherits Window {
             VerticalLayout {
                 Text { text: "Holos Server Desk"; color: #f2f4fa; font-size: 20px; font-weight: 700; }
                 Text { text: "Respaldos de la laptop servidor"; color: #8d96b0; font-size: 12px; }
+            }
+            Rectangle {
+                width: 38px; height: 36px; background: #2a3147; border-radius: 10px;
+                Text { text: "⚙"; color: white; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.show-settings = true; } }
             }
             Rectangle {
                 width: 104px;

@@ -31,4 +31,12 @@ impl ServerConfig {
             .map_err(|e| anyhow::anyhow!("No se pudo leer {}: {e}", path.display()))?;
         Ok(toml::from_str(&text)?)
     }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, toml::to_string_pretty(self)?)?;
+        Ok(())
+    }
 }
