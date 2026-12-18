@@ -109,6 +109,10 @@ pub struct View {
     pub badge: String,
     pub action: i32,
     pub schedule_note: String,
+    pub paused: bool,
+    /// Hora del respaldo diario como «HH:MM» (para editarla), si se conoce.
+    pub time: String,
+    pub script: String,
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -174,6 +178,15 @@ pub fn build_view(status: &BackupStatus, now_epoch: i64) -> View {
             }
         }
     };
+    let paused = status.schedule.paused;
+    let (ok, title, detail) = if paused {
+        (false, "Respaldos pausados".to_string(),
+            "No se harán respaldos automáticos hasta que los reanudes. El aviso del vigilante también está en pausa.".to_string())
+    } else {
+        (ok, title, detail)
+    };
+    let time = status.schedule.snapshot.as_deref().map(describe_cron)
+        .and_then(|d| d.strip_prefix("diario ").map(str::to_string)).unwrap_or_default();
     let rows = status.snapshots.iter().map(|s| Row {
         title: display_name(&s.name),
         detail: human_size(s.size_bytes),
@@ -185,12 +198,15 @@ pub fn build_view(status: &BackupStatus, now_epoch: i64) -> View {
         title,
         detail,
         free: status.free_mb.map_or("—".into(), |mb| human_size(mb * 1024 * 1024)),
-        schedule: status.schedule.snapshot.as_deref().map_or("—".into(), describe_cron),
+        schedule: if paused { "Pausado".into() } else { status.schedule.snapshot.as_deref().map_or("—".into(), describe_cron) },
         rows,
         log: status.log_tail.clone(),
         steps: Vec::new(),
-        badge: if ok { "Todo en orden" } else { "Requiere atención" }.into(),
+        badge: if paused { "Pausado" } else if ok { "Todo en orden" } else { "Requiere atención" }.into(),
         action: 0,
+        paused,
+        time,
+        script: status.schedule.script.clone().unwrap_or_default(),
         schedule_note: status.schedule.watchdog.as_deref()
             .map(|w| format!("vigilante {}", describe_cron(w).trim_start_matches("diario ")))
             .unwrap_or_default(),
@@ -211,7 +227,7 @@ mod tests {
             drive_available: drive,
             free_mb: Some(236_280),
             snapshots: snaps,
-            schedule: Schedule { snapshot: Some("0 3 * * *".into()), watchdog: None },
+            schedule: Schedule { snapshot: Some("0 3 * * *".into()), watchdog: None, paused: false, script: None },
             log_tail: String::new(),
         }
     }

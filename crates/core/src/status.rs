@@ -7,6 +7,10 @@ use anyhow::Result;
 pub struct Schedule {
     pub snapshot: Option<String>,
     pub watchdog: Option<String>,
+    /// Los respaldos automáticos están pausados (líneas del cron marcadas con `#PAUSA# `).
+    pub paused: bool,
+    /// Ruta del script de respaldo según el cron.
+    pub script: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -25,8 +29,18 @@ pub fn parse_df_free_mb(df: &str) -> Option<u64> {
 
 /// Líneas de `/etc/cron.d/holos-respaldo`: devuelve la expresión de 5 campos de cada tarea.
 pub fn parse_schedule(cron: &str) -> Schedule {
-    let mut s = Schedule { snapshot: None, watchdog: None };
-    for line in cron.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    let mut s = Schedule { snapshot: None, watchdog: None, paused: false, script: None };
+    for raw in cron.lines().map(str::trim) {
+        let line = match raw.strip_prefix(crate::control::PAUSE_MARK.trim_end()) {
+            Some(rest) => {
+                s.paused = true;
+                rest.trim_start()
+            }
+            None => raw,
+        };
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
         let f: Vec<&str> = line.split_whitespace().collect();
         if f.len() < 7 || !f[5].eq("root") {
             continue;
@@ -35,6 +49,7 @@ pub fn parse_schedule(cron: &str) -> Schedule {
         if line.contains("--vigilar") {
             s.watchdog = Some(expr);
         } else if line.contains("holos-respaldo.sh") {
+            s.script = f.iter().find(|t| t.ends_with("holos-respaldo.sh")).map(|t| t.to_string());
             s.snapshot = Some(expr);
         }
     }
@@ -73,6 +88,17 @@ mod tests {
     fn cron_schedule() {
         let cron = "# c\nSHELL=/bin/bash\n0 3 * * * root /home/usuario/holos-home/holos-respaldo.sh >> /var/log/x 2>&1\n0 9 * * * root /home/usuario/holos-home/holos-respaldo.sh --vigilar >> /var/log/x 2>&1\n";
         let s = parse_schedule(cron);
+        assert_eq!(s.snapshot.as_deref(), Some("0 3 * * *"));
+        assert_eq!(s.watchdog.as_deref(), Some("0 9 * * *"));
+        assert!(!s.paused);
+        assert_eq!(s.script.as_deref(), Some("/home/usuario/holos-home/holos-respaldo.sh"));
+    }
+
+    #[test]
+    fn cron_pausado() {
+        let cron = "SHELL=/bin/bash\n#PAUSA# 0 3 * * * root /a/holos-respaldo.sh >> /l 2>&1\n#PAUSA# 0 9 * * * root /a/holos-respaldo.sh --vigilar >> /l 2>&1\n";
+        let s = parse_schedule(cron);
+        assert!(s.paused);
         assert_eq!(s.snapshot.as_deref(), Some("0 3 * * *"));
         assert_eq!(s.watchdog.as_deref(), Some("0 9 * * *"));
     }

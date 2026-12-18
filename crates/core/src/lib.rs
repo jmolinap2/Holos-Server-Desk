@@ -2,6 +2,7 @@
 //! Sin interfaz: lo usan la app de escritorio y la de Android.
 
 pub mod config;
+pub mod control;
 pub mod keygen;
 pub mod snapshots;
 pub mod ssh;

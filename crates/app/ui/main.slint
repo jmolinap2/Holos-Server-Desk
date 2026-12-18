@@ -251,6 +251,15 @@ export component MainWindow inherits Window {
     in property <string> settings-message;
     in property <string> key-message;
     in property <string> app-version;
+    in property <bool> paused: false;
+    in property <string> script-path;
+    in property <bool> control-busy: false;
+    in property <string> control-message;
+    in-out property <string> time-text: "03:00";
+    in-out property <bool> confirm-run: false;
+    callback run-now();
+    callback toggle-pause();
+    callback save-time();
     in property <bool> update-visible: false;
     in property <string> update-text;
     in property <bool> update-busy: false;
@@ -398,6 +407,40 @@ export component MainWindow inherits Window {
                                 if i > 0: Rectangle { height: 1px; background: T.border-subtle; }
                                 StepItem { item: step; }
                             }
+                        }
+                    }
+
+                    if root.has-data: Overline { text: "CONTROL"; }
+                    if root.has-data: Card {
+                        VerticalLayout {
+                            padding: 16px; spacing: 12px;
+                            if !root.confirm-run: PrimaryButton {
+                                text: "Respaldar ahora";
+                                enabled: !root.control-busy && root.script-path != "";
+                                clicked => { root.confirm-run = true; }
+                            }
+                            if root.confirm-run: Text {
+                                text: "Se creará un snapshot nuevo ahora (≈2 min). ¿Continuar?";
+                                color: T.text-secondary; font-size: T.body-s; wrap: word-wrap;
+                            }
+                            if root.confirm-run: HorizontalLayout {
+                                spacing: 12px;
+                                PrimaryButton { text: "Sí, respaldar"; clicked => { root.confirm-run = false; root.run-now(); } }
+                                SecondaryButton { text: "Cancelar"; clicked => { root.confirm-run = false; } }
+                            }
+                            SecondaryButton {
+                                text: root.paused ? "Reanudar respaldos automáticos" : "Pausar respaldos automáticos";
+                                clicked => { root.toggle-pause(); }
+                            }
+                            Rectangle { height: 1px; background: T.border-subtle; }
+                            Text { text: "Hora del respaldo diario"; color: T.text-secondary; font-size: T.label; font-weight: 500; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                LineEdit { text <=> root.time-text; placeholder-text: "03:00"; height: 44px; horizontal-stretch: 1; }
+                                SecondaryButton { text: "Guardar hora"; width: 140px; clicked => { root.save-time(); } }
+                            }
+                            if root.control-busy: Text { text: "Aplicando en el servidor…"; color: T.text-tertiary; font-size: T.body-s; }
+                            if root.control-message != "": Text { text: root.control-message; color: T.accent-text; font-size: T.body-s; wrap: word-wrap; }
                         }
                     }
 

@@ -2,7 +2,7 @@
 mod update;
 mod viewmodel;
 
-use holos_server_core::{config::ServerConfig, keygen, ssh::Ssh, status::read_status};
+use holos_server_core::{config::ServerConfig, control, keygen, ssh::Ssh, status::read_status};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,6 +56,9 @@ async fn fetch(config_path: &Path, key_path: &Path) -> (View, String, bool) {
                 badge: "Requiere atención".into(),
                 action: d.action,
                 schedule_note: String::new(),
+                paused: false,
+                time: String::new(),
+                script: String::new(),
             };
             (view, String::new(), false)
         }
@@ -79,6 +82,11 @@ fn apply(ui: &MainWindow, view: View, route: String, has_data: bool) {
     ui.set_state_ok(view.ok);
     ui.set_state_badge(SharedString::from(view.badge));
     ui.set_action_kind(view.action);
+    ui.set_paused(view.paused);
+    ui.set_script_path(view.script.clone().into());
+    if !view.time.is_empty() {
+        ui.set_time_text(view.time.clone().into());
+    }
     ui.set_schedule_note(SharedString::from(view.schedule_note));
     ui.set_state_title(SharedString::from(view.title));
     ui.set_state_detail(SharedString::from(view.detail));
@@ -250,6 +258,54 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                 ui.set_key_message(format!("No se pudo compartir: {e:#}").into());
             }
         });
+    }
+
+    // Acciones sobre los respaldos: cada una abre su sesión, ejecuta, y vuelve a leer el estado.
+    {
+        let weak = ui.as_weak();
+        let runtime = runtime.clone();
+        let path = config_path.clone();
+        let refresh = refresh.clone();
+        let act = move |kind: u8| {
+            let Some(ui) = weak.upgrade() else { return };
+            let script = ui.get_script_path().to_string();
+            let paused = ui.get_paused();
+            let time = ui.get_time_text().to_string();
+            ui.set_control_busy(true);
+            ui.set_control_message("".into());
+            let (weak, path, refresh) = (weak.clone(), path.clone(), refresh.clone());
+            runtime.spawn(async move {
+                let result: anyhow::Result<&str> = async {
+                    let cfg = ServerConfig::load(&path)?;
+                    let ssh = Ssh::connect(&cfg).await?;
+                    let r = match kind {
+                        0 => control::run_now(&ssh, &script).await.map(|_| "Respaldo iniciado. Tarda unos 2 minutos; toca actualizar para ver el resultado."),
+                        1 => control::set_paused(&ssh, !paused).await.map(|_| if paused { "Respaldos reanudados." } else { "Respaldos pausados." }),
+                        _ => {
+                            let (h, m) = control::parse_time(&time)?;
+                            control::set_time(&ssh, h, m).await.map(|_| "Hora guardada.")
+                        }
+                    };
+                    let _ = ssh.close().await;
+                    r
+                }
+                .await;
+                let message = match result {
+                    Ok(text) => text.to_string(),
+                    Err(e) => format!("No se pudo: {e:#}"),
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_control_busy(false);
+                    ui.set_control_message(message.into());
+                });
+                let _ = weak.upgrade_in_event_loop(move |_| refresh());
+            });
+        };
+        let a = act.clone();
+        ui.on_run_now(move || a(0));
+        let a = act.clone();
+        ui.on_toggle_pause(move || a(1));
+        ui.on_save_time(move || act(2));
     }
 
     refresh();
