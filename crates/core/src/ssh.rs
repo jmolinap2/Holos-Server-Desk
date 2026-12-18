@@ -30,10 +30,36 @@ impl client::Handler for Handler {
 
 pub struct Ssh {
     handle: client::Handle<Handler>,
+    /// Ruta por la que se conectó ("Wi-Fi local" o "Tailscale").
+    pub route: String,
 }
 
 impl Ssh {
+    /// Conecta por la red local y, si no responde en pocos segundos, por Tailscale (VPN).
     pub async fn connect(cfg: &ServerConfig) -> Result<Self> {
+        let mut routes = vec![(cfg.host.trim().to_string(), "Wi-Fi local")];
+        if let Some(ts) = cfg.tailscale_host.as_deref().map(str::trim).filter(|h| !h.is_empty() && *h != cfg.host.trim()) {
+            routes.push((ts.to_string(), "Tailscale"));
+        }
+        let last = routes.len() - 1;
+        let mut errors = Vec::new();
+        for (i, (host, label)) in routes.into_iter().enumerate() {
+            let wait = if i == last { Duration::from_secs(15) } else { Duration::from_secs(4) };
+            match tokio::time::timeout(wait, Self::connect_to(cfg, &host)).await {
+                Ok(Ok(mut ssh)) => {
+                    ssh.route = label.to_string();
+                    return Ok(ssh);
+                }
+                // Una huella distinta o una clave rechazada no se arreglan probando otra ruta.
+                Ok(Err(e)) if e.to_string().contains("Huella") || e.to_string().contains("rechazó") => return Err(e),
+                Ok(Err(e)) => errors.push(format!("{label} ({host}): {e:#}")),
+                Err(_) => errors.push(format!("{label} ({host}): sin respuesta")),
+            }
+        }
+        bail!("No se pudo conectar al servidor. {}", errors.join(" · "))
+    }
+
+    async fn connect_to(cfg: &ServerConfig, host: &str) -> Result<Self> {
         let key = load_secret_key(&cfg.key_path, None)
             .with_context(|| format!("No se pudo leer la clave {}", cfg.key_path.display()))?;
         let seen = Arc::new(Mutex::new(None));
@@ -42,13 +68,13 @@ impl Ssh {
             inactivity_timeout: Some(Duration::from_secs(30)),
             ..Default::default()
         });
-        let mut handle = match client::connect(config, (cfg.host.as_str(), cfg.port), handler).await {
+        let mut handle = match client::connect(config, (host, cfg.port), handler).await {
             Ok(h) => h,
             Err(e) => {
                 if let Some(fp) = seen.lock().unwrap().clone() {
                     bail!("Huella del servidor no confirmada ({fp}). Si es la tuya, guárdala en host_fingerprint. [{e}]");
                 }
-                return Err(e).context("No se pudo conectar al servidor");
+                return Err(e).context("No se pudo conectar");
             }
         };
         let hash = handle.best_supported_rsa_hash().await?.flatten();
@@ -58,7 +84,7 @@ impl Ssh {
         if !auth.success() {
             bail!("El servidor rechazó la clave SSH");
         }
-        Ok(Self { handle })
+        Ok(Self { handle, route: String::new() })
     }
 
     /// Ejecuta un comando en Debian (shell del usuario).

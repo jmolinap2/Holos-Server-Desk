@@ -1,4 +1,45 @@
-import { ScrollView, LineEdit, TextEdit } from "std-widgets.slint";
+// Holos Server Desk. Tokens tomados del sistema de diseño de VPS Desk (docs/DESIGN_SYSTEM.md):
+// fondo oscuro neutro, un solo acento verde azulado, colores semánticos solo para estados,
+// escala tipográfica de 8 tamaños, retícula de 4 px, radios 6/10/16/24/999.
+import { ScrollView, LineEdit, TextEdit, Spinner } from "std-widgets.slint";
+
+export global T {
+    // Color
+    out property <color> canvas: #0B0E13;
+    out property <color> bar: #0E1219;
+    out property <color> card: #121826;
+    out property <color> inset: #0E131B;
+    out property <color> raised: #161E2C;
+    out property <color> border-subtle: #1E2735;
+    out property <color> border-strong: #2A3444;
+    out property <color> text-primary: #E8EDF5;
+    out property <color> text-secondary: #9AA4B2;
+    out property <color> text-tertiary: #8290A3;
+    out property <color> text-disabled: #56657A;
+    out property <color> accent: #0F766E;
+    out property <color> accent-text: #5EEAD4;
+    out property <color> accent-subtle: #102A24;
+    out property <color> success: #34D399;
+    out property <color> success-subtle: #102A24;
+    out property <color> warning: #FBBF24;
+    out property <color> warning-subtle: #2A2410;
+    out property <color> danger: #F87171;
+    out property <color> danger-subtle: #2A1416;
+    out property <color> info: #60A5FA;
+    out property <color> info-subtle: #10203A;
+    // Tipografía
+    out property <length> display: 28px;
+    out property <length> title: 20px;
+    out property <length> headline: 16px;
+    out property <length> body: 14px;
+    out property <length> body-s: 13px;
+    out property <length> label: 12px;
+    out property <length> overline: 11px;
+    // Radios
+    out property <length> r-s: 6px;
+    out property <length> r-m: 10px;
+    out property <length> r-l: 16px;
+}
 
 export struct SnapshotRow {
     title: string,
@@ -8,48 +49,143 @@ export struct SnapshotRow {
 }
 
 component Card inherits Rectangle {
-    background: #1b2030;
-    border-radius: 14px;
+    background: T.card;
+    border-radius: T.r-l;
     border-width: 1px;
-    border-color: #2a3147;
+    border-color: T.border-subtle;
 }
 
-component Chip inherits Rectangle {
+component Overline inherits Text {
+    color: T.text-tertiary;
+    font-size: T.overline;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+// Píldora de estado: siempre texto + color (nunca solo color).
+component Pill inherits Rectangle {
     in property <string> text;
-    in property <color> tone: #3ddc97;
-    background: tone.with-alpha(0.16);
+    in property <color> tone: T.success;
+    in property <color> fill: T.success-subtle;
+    background: fill;
     border-radius: 999px;
     height: 24px;
-    Text {
+    width: label.preferred-width + 20px;
+    label := Text {
         text: root.text;
         color: root.tone;
-        font-size: 12px;
+        font-size: T.label;
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 44px;
+    border-radius: T.r-m;
+    background: !enabled ? T.border-strong : (touch.pressed ? #0C5F58 : T.accent);
+    Text {
+        text: root.text;
+        color: root.enabled ? #FFFFFF : T.text-disabled;
+        font-size: T.body;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
-        x: 10px;
-        width: parent.width - 20px;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component SecondaryButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 44px;
+    border-radius: T.r-m;
+    border-width: 1px;
+    border-color: T.border-strong;
+    background: touch.pressed ? T.raised : transparent;
+    Text {
+        text: root.text;
+        color: T.text-primary;
+        font-size: T.body;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: T.r-m;
+    background: touch.pressed ? T.raised : transparent;
+    Text {
+        text: root.glyph;
+        color: root.enabled ? T.text-primary : T.text-disabled;
+        font-size: 20px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+    in-out property <string> value;
+    spacing: 8px;
+    Text { text: root.label; color: T.text-secondary; font-size: T.label; font-weight: 500; }
+    LineEdit { text <=> root.value; placeholder-text: root.placeholder; input-type: root.input-type; height: 44px; }
+    if root.hint != "": Text { text: root.hint; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+}
+
+component Metric inherits Card {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> note;
+    height: 96px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 4px;
+        alignment: center;
+        Overline { text: root.caption; }
+        Text { text: root.value; color: T.text-primary; font-size: T.title; font-weight: 600; }
+        if root.note != "": Text { text: root.note; color: T.text-tertiary; font-size: T.label; overflow: elide; }
     }
 }
 
 export component MainWindow inherits Window {
     title: "Holos Server Desk";
-    background: #11141f;
+    background: T.canvas;
+    default-font-size: 14px;
     min-width: 360px;
-    min-height: 560px;
+    min-height: 600px;
     preferred-width: 460px;
-    preferred-height: 720px;
+    preferred-height: 780px;
 
     in property <bool> busy: false;
-    in property <string> state-title: "Sin datos";
-    in property <string> state-detail: "Pulsa Actualizar para consultar el servidor.";
+    in property <bool> has-data: false;
+    in property <string> state-title: "Sin datos todavía";
+    in property <string> state-detail: "Pulsa ⟳ para consultar el servidor.";
     in property <bool> state-ok: false;
     in property <string> free-text: "—";
     in property <string> schedule-text: "—";
+    in property <string> count-text: "—";
+    in property <string> route-text: "";
     in property <[SnapshotRow]> snapshots: [];
     in property <string> log-text: "";
     in-out property <bool> show-settings: false;
     in-out property <string> cfg-host;
+    in-out property <string> cfg-tailscale;
     in-out property <string> cfg-port;
     in-out property <string> cfg-user;
     in-out property <string> cfg-fingerprint;
@@ -63,152 +199,196 @@ export component MainWindow inherits Window {
     callback generate-key();
     callback save-settings();
 
+    // ───────────── Ajustes ─────────────
     if show-settings: VerticalLayout {
-        padding: 16px;
-        spacing: 10px;
-        HorizontalLayout {
-            Text { text: "Ajustes"; color: #f2f4fa; font-size: 20px; font-weight: 700; }
-            Rectangle {
-                width: 84px; height: 34px; background: #2a3147; border-radius: 10px;
-                Text { text: "Cerrar"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea { clicked => { root.show-settings = false; } }
+        Rectangle {
+            height: 56px;
+            background: T.bar;
+            HorizontalLayout {
+                padding-left: 4px; padding-right: 16px; spacing: 4px;
+                IconButton { glyph: "←"; y: 6px; clicked => { root.show-settings = false; } }
+                Text { text: "Conexión"; color: T.text-primary; font-size: T.title; font-weight: 600; vertical-alignment: center; }
             }
+            Rectangle { y: parent.height - 1px; height: 1px; background: T.border-subtle; }
         }
         ScrollView {
             VerticalLayout {
-                spacing: 8px;
-                Text { text: "Servidor (IP de la LAN o de Tailscale)"; color: #8d96b0; font-size: 12px; }
-                LineEdit { text <=> root.cfg-host; placeholder-text: "192.168.x.x"; }
-                Text { text: "Puerto SSH de Debian"; color: #8d96b0; font-size: 12px; }
-                LineEdit { text <=> root.cfg-port; placeholder-text: "2222"; input-type: number; }
-                Text { text: "Usuario"; color: #8d96b0; font-size: 12px; }
-                LineEdit { text <=> root.cfg-user; placeholder-text: "usuario"; }
-                Text { text: "Huella del servidor (obligatoria)"; color: #8d96b0; font-size: 12px; }
-                LineEdit { text <=> root.cfg-fingerprint; placeholder-text: "SHA256:..."; }
-                Text { text: "Clave de este dispositivo"; color: #8d96b0; font-size: 12px; }
-                Rectangle {
-                    height: 38px; background: #2a3147; border-radius: 10px;
-                    Text { text: "Generar / mostrar clave pública"; color: white; font-size: 13px; font-weight: 600;
-                           horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { clicked => { root.generate-key(); } }
+                padding: 16px;
+                spacing: 24px;
+
+                VerticalLayout {
+                    spacing: 12px;
+                    Overline { text: "Servidor"; }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px; spacing: 16px;
+                            Field { label: "En casa (Wi-Fi)"; placeholder: "192.168.x.x"; value <=> root.cfg-host; }
+                            Field {
+                                label: "Fuera de casa (Tailscale)";
+                                placeholder: "100.x.x.x";
+                                hint: "Igual que VPS Desk: con la app de Tailscale activa en el teléfono. Se usa si el Wi-Fi no responde.";
+                                value <=> root.cfg-tailscale;
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Field { label: "Puerto"; placeholder: "2222"; input-type: InputType.number; value <=> root.cfg-port; }
+                                Field { label: "Usuario"; placeholder: "usuario"; value <=> root.cfg-user; }
+                            }
+                        }
+                    }
                 }
-                TextEdit { text: root.public-key; read-only: true; height: 110px; wrap: word-wrap; }
-                Text { text: "Autoriza esta línea en el servidor (authorized_keys). La clave privada no sale del dispositivo.";
-                       color: #8d96b0; font-size: 11px; wrap: word-wrap; }
-                Rectangle {
-                    height: 42px; background: #5b7cff; border-radius: 10px;
-                    Text { text: "Guardar y conectar"; color: white; font-size: 14px; font-weight: 700;
-                           horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { clicked => { root.save-settings(); } }
+
+                VerticalLayout {
+                    spacing: 12px;
+                    Overline { text: "Seguridad"; }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px; spacing: 16px;
+                            Field {
+                                label: "Huella del servidor";
+                                placeholder: "SHA256:…";
+                                hint: "Obligatoria. La app rechaza cualquier servidor con otra huella.";
+                                value <=> root.cfg-fingerprint;
+                            }
+                        }
+                    }
                 }
-                Text { text: root.settings-message; color: #ffb44d; font-size: 12px; wrap: word-wrap; }
+
+                VerticalLayout {
+                    spacing: 12px;
+                    Overline { text: "Este dispositivo"; }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px; spacing: 12px;
+                            Text {
+                                text: "Clave propia de este teléfono. La privada nunca sale del dispositivo; autoriza la pública en el servidor (authorized_keys).";
+                                color: T.text-secondary; font-size: T.body-s; wrap: word-wrap;
+                            }
+                            if root.public-key != "": Rectangle {
+                                background: T.inset;
+                                border-radius: T.r-m;
+                                border-width: 1px;
+                                border-color: T.border-subtle;
+                                height: 96px;
+                                TextEdit { text: root.public-key; read-only: true; wrap: word-wrap; font-size: T.label; width: parent.width; height: parent.height; }
+                            }
+                            SecondaryButton {
+                                text: root.public-key == "" ? "Generar clave del dispositivo" : "Mostrar clave pública";
+                                clicked => { root.generate-key(); }
+                            }
+                        }
+                    }
+                }
+
+                if root.settings-message != "": Rectangle {
+                    background: T.danger-subtle;
+                    border-radius: T.r-m;
+                    HorizontalLayout {
+                        padding: 12px;
+                        Text { text: root.settings-message; color: T.danger; font-size: T.body-s; wrap: word-wrap; }
+                    }
+                }
+
+                PrimaryButton { text: "Guardar y conectar"; clicked => { root.save-settings(); } }
             }
         }
     }
 
+    // ───────────── Estado ─────────────
     if !show-settings: VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
-
-        HorizontalLayout {
-            spacing: 8px;
-            VerticalLayout {
-                Text { text: "Holos Server Desk"; color: #f2f4fa; font-size: 20px; font-weight: 700; }
-                Text { text: "Respaldos de la laptop servidor"; color: #8d96b0; font-size: 12px; }
-            }
-            Rectangle {
-                width: 38px; height: 36px; background: #2a3147; border-radius: 10px;
-                Text { text: "⚙"; color: white; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea { clicked => { root.show-settings = true; } }
-            }
-            Rectangle {
-                width: 104px;
-                height: 36px;
-                background: busy ? #2a3147 : #5b7cff;
-                border-radius: 10px;
-                Text { text: busy ? "Consultando…" : "Actualizar"; color: white; font-size: 13px; font-weight: 600;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea { enabled: !busy; clicked => { root.refresh(); } }
-            }
-        }
-
-        if update-visible: Rectangle {
-            height: 48px;
-            background: #5b7cff.with-alpha(0.18);
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: #5b7cff;
+        Rectangle {
+            height: 64px;
+            background: T.bar;
             HorizontalLayout {
-                padding-left: 12px; padding-right: 8px; spacing: 8px;
-                Text { text: update-text; color: #dfe5ff; font-size: 13px; vertical-alignment: center; wrap: word-wrap; }
-                Rectangle {
-                    width: 96px; height: 32px; y: 8px;
-                    background: update-busy ? #2a3147 : #5b7cff; border-radius: 9px;
-                    Text { text: update-busy ? "Espera…" : "Actualizar"; color: white; font-size: 12px; font-weight: 700;
-                           horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { enabled: !update-busy; clicked => { root.install-update(); } }
-                }
-            }
-        }
-
-        Card {
-            height: 112px;
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 14px;
-                Rectangle {
-                    width: 10px;
-                    background: state-ok ? #3ddc97 : #ffb44d;
-                    border-radius: 5px;
-                }
+                padding-left: 16px; padding-right: 8px; spacing: 4px;
                 VerticalLayout {
-                    spacing: 6px;
-                    alignment: center;
-                    Text { text: state-title; color: #f2f4fa; font-size: 18px; font-weight: 700; wrap: word-wrap; }
-                    Text { text: state-detail; color: #aab2cc; font-size: 13px; wrap: word-wrap; }
+                    alignment: center; spacing: 2px;
+                    Text { text: "Holos Server"; color: T.text-primary; font-size: T.title; font-weight: 600; }
+                    Text {
+                        text: root.route-text != "" ? "Respaldos · conectado por " + root.route-text : "Respaldos de la laptop servidor";
+                        color: T.text-tertiary; font-size: T.label;
+                    }
                 }
+                if root.busy: Spinner { width: 44px; height: 44px; y: 10px; indeterminate: true; }
+                if !root.busy: IconButton { glyph: "⟳"; y: 10px; clicked => { root.refresh(); } }
+                IconButton { glyph: "⚙"; y: 10px; clicked => { root.show-settings = true; } }
             }
+            Rectangle { y: parent.height - 1px; height: 1px; background: T.border-subtle; }
         }
-
-        HorizontalLayout {
-            spacing: 12px;
-            Card {
-                height: 74px;
-                VerticalLayout {
-                    padding: 12px; spacing: 4px; alignment: center;
-                    Text { text: "ESPACIO LIBRE"; color: #8d96b0; font-size: 10px; font-weight: 600; }
-                    Text { text: free-text; color: #f2f4fa; font-size: 16px; font-weight: 600; }
-                }
-            }
-            Card {
-                height: 74px;
-                VerticalLayout {
-                    padding: 12px; spacing: 4px; alignment: center;
-                    Text { text: "PROGRAMACIÓN"; color: #8d96b0; font-size: 10px; font-weight: 600; }
-                    Text { text: schedule-text; color: #f2f4fa; font-size: 16px; font-weight: 600; }
-                }
-            }
-        }
-
-        Text { text: "Snapshots"; color: #f2f4fa; font-size: 14px; font-weight: 700; }
 
         ScrollView {
             VerticalLayout {
-                spacing: 8px;
-                for row in snapshots: Card {
-                    height: 58px;
+                padding: 16px;
+                spacing: 12px;
+
+                if root.update-visible: Rectangle {
+                    background: T.info-subtle;
+                    border-radius: T.r-l;
+                    border-width: 1px;
+                    border-color: T.info.with-alpha(0.4);
                     HorizontalLayout {
-                        padding: 12px; spacing: 10px;
+                        padding: 12px; spacing: 12px;
                         VerticalLayout {
                             alignment: center; spacing: 2px;
-                            Text { text: row.title; color: #f2f4fa; font-size: 14px; font-weight: 600; }
-                            Text { text: row.detail; color: #8d96b0; font-size: 12px; }
+                            Text { text: "Actualización disponible"; color: T.info; font-size: T.label; font-weight: 600; }
+                            Text { text: root.update-text; color: T.text-primary; font-size: T.body-s; wrap: word-wrap; }
                         }
-                        if row.images: Chip { text: "imágenes"; tone: #7aa2ff; width: 78px; y: 0px; }
-                        Chip {
-                            text: row.ok ? "verificado" : "incompleto";
-                            tone: row.ok ? #3ddc97 : #ffb44d;
-                            width: 84px;
+                        PrimaryButton {
+                            width: 112px;
+                            text: root.update-busy ? "Espera…" : "Actualizar";
+                            enabled: !root.update-busy;
+                            clicked => { root.install-update(); }
+                        }
+                    }
+                }
+
+                // Estado general
+                Card {
+                    VerticalLayout {
+                        padding: 16px; spacing: 8px;
+                        HorizontalLayout {
+                            alignment: start;
+                            Pill {
+                                text: !root.has-data ? "Sin consultar" : (root.state-ok ? "Todo en orden" : "Requiere atención");
+                                tone: !root.has-data ? T.text-secondary : (root.state-ok ? T.success : T.warning);
+                                fill: !root.has-data ? T.inset : (root.state-ok ? T.success-subtle : T.warning-subtle);
+                            }
+                        }
+                        Text { text: root.state-title; color: T.text-primary; font-size: T.headline; font-weight: 600; wrap: word-wrap; }
+                        Text { text: root.state-detail; color: T.text-secondary; font-size: T.body-s; wrap: word-wrap; }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Metric { caption: "Espacio libre"; value: root.free-text; note: "Pendrive D:"; }
+                    Metric { caption: "Snapshots"; value: root.count-text; note: "verificados / total"; }
+                }
+                Metric { caption: "Programación"; value: root.schedule-text; note: ""; height: 84px; }
+
+                if root.has-data: Overline { text: "Historial de snapshots"; }
+
+                for row in root.snapshots: Card {
+                    HorizontalLayout {
+                        padding: 16px; spacing: 12px;
+                        Rectangle {
+                            width: 8px; height: 8px; y: (parent.height - 8px) / 2;
+                            border-radius: 4px;
+                            background: row.ok ? T.success : T.warning;
+                        }
+                        VerticalLayout {
+                            alignment: center; spacing: 2px;
+                            Text { text: row.title; color: T.text-primary; font-size: T.body; font-weight: 500; }
+                            Text { text: row.detail; color: T.text-tertiary; font-size: T.label; }
+                        }
+                        VerticalLayout {
+                            alignment: center; spacing: 4px;
+                            Pill {
+                                text: row.ok ? "Verificado" : "Incompleto";
+                                tone: row.ok ? T.success : T.warning;
+                                fill: row.ok ? T.success-subtle : T.warning-subtle;
+                            }
+                            if row.images: Pill { text: "Imágenes"; tone: T.info; fill: T.info-subtle; }
                         }
                     }
                 }
