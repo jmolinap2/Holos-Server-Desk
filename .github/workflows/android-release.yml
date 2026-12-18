@@ -63,10 +63,12 @@ jobs:
       - name: Compilar y firmar el APK
         env:
           HOLOS_VERSION_CODE: ${{ env.CODE }}
-          ANDROID_NDK_ROOT: ${{ env.ANDROID_NDK_LATEST_HOME }}
           CARGO_APK_RELEASE_KEYSTORE: ${{ runner.temp }}/debug.keystore
           CARGO_APK_RELEASE_KEYSTORE_PASSWORD: android
-        run: cargo apk build --release -p holos_server_app --lib
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          test -f "$ANDROID_NDK_ROOT/source.properties" || { echo "::error::NDK no encontrado en $ANDROID_NDK_ROOT"; exit 1; }
+          cargo apk build --release -p holos_server_app --lib
 
       - name: Verificar firma y versión
         run: |
