@@ -222,17 +222,17 @@ export component MainWindow inherits Window {
                     Card {
                         VerticalLayout {
                             padding: 16px; spacing: 16px;
-                            Field { label: "En casa (Wi-Fi)"; placeholder: "192.168.1.76"; value <=> root.cfg-host; }
+                            Field { label: "En casa (Wi-Fi)"; placeholder: "192.168.x.x"; value <=> root.cfg-host; }
                             Field {
                                 label: "Fuera de casa (Tailscale)";
-                                placeholder: "100.65.197.45";
+                                placeholder: "100.x.x.x";
                                 hint: "Igual que VPS Desk: con la app de Tailscale activa en el teléfono. Se usa si el Wi-Fi no responde.";
                                 value <=> root.cfg-tailscale;
                             }
                             HorizontalLayout {
                                 spacing: 12px;
                                 Field { label: "Puerto"; placeholder: "2222"; input-type: InputType.number; value <=> root.cfg-port; }
-                                Field { label: "Usuario"; placeholder: "yisus"; value <=> root.cfg-user; }
+                                Field { label: "Usuario"; placeholder: "usuario"; value <=> root.cfg-user; }
                             }
                         }
                     }

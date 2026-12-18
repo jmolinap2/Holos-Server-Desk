@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn cron_schedule() {
-        let cron = "# c\nSHELL=/bin/bash\n0 3 * * * root /home/yisus/holos-home/holos-respaldo.sh >> /var/log/x 2>&1\n0 9 * * * root /home/yisus/holos-home/holos-respaldo.sh --vigilar >> /var/log/x 2>&1\n";
+        let cron = "# c\nSHELL=/bin/bash\n0 3 * * * root /home/usuario/holos-home/holos-respaldo.sh >> /var/log/x 2>&1\n0 9 * * * root /home/usuario/holos-home/holos-respaldo.sh --vigilar >> /var/log/x 2>&1\n";
         let s = parse_schedule(cron);
         assert_eq!(s.snapshot.as_deref(), Some("0 3 * * *"));
         assert_eq!(s.watchdog.as_deref(), Some("0 9 * * *"));

@@ -117,7 +117,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         }
         Err(_) => {
             ui.set_cfg_port("2222".into());
-            ui.set_cfg_user("yisus".into());
+            ui.set_cfg_user("".into());
             ui.set_show_settings(true);
         }
     }
