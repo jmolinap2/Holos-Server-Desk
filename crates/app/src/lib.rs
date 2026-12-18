@@ -7,7 +7,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use viewmodel::{build_view, View};
+use viewmodel::{build_view, diagnose, View};
 
 slint::include_modules!();
 
@@ -23,7 +23,7 @@ fn install_crash_log(dir: &Path) {
     }));
 }
 
-async fn fetch(config_path: &Path) -> anyhow::Result<(View, String)> {
+async fn fetch_inner(config_path: &Path) -> anyhow::Result<(View, String)> {
     let cfg = ServerConfig::load(config_path)?;
     let ssh = Ssh::connect(&cfg).await?;
     let route = ssh.route.clone();
@@ -33,15 +33,29 @@ async fn fetch(config_path: &Path) -> anyhow::Result<(View, String)> {
     Ok((build_view(&result?, now), route))
 }
 
-fn error_view(error: &anyhow::Error) -> View {
-    View {
-        ok: false,
-        title: "No se pudo consultar el servidor".into(),
-        detail: format!("{error:#}"),
-        free: "—".into(),
-        schedule: "—".into(),
-        rows: vec![],
-        log: String::new(),
+/// Consulta el servidor y siempre devuelve algo que mostrar: los datos, o el paso que falla y qué hacer.
+async fn fetch(config_path: &Path, key_path: &Path) -> (View, String, bool) {
+    let configured = ServerConfig::load(config_path).is_ok();
+    let has_key = key_path.exists();
+    match fetch_inner(config_path).await {
+        Ok((mut view, route)) => {
+            view.steps = diagnose(true, true, &Ok(route.clone())).steps;
+            (view, route, true)
+        }
+        Err(e) => {
+            let d = diagnose(configured, has_key, &Err(format!("{e:#}")));
+            let view = View {
+                ok: false,
+                title: d.headline,
+                detail: d.help,
+                free: "—".into(),
+                schedule: "—".into(),
+                rows: vec![],
+                log: String::new(),
+                steps: d.steps,
+            };
+            (view, String::new(), false)
+        }
     }
 }
 
@@ -51,6 +65,9 @@ fn apply(ui: &MainWindow, view: View, route: String, has_data: bool) {
     ui.set_count_text(if total > 0 { format!("{verified} / {total}") } else { "—".into() }.into());
     ui.set_route_text(route.into());
     ui.set_has_data(has_data);
+    let steps: Vec<StepRow> =
+        view.steps.iter().map(|s| StepRow { label: s.label.clone().into(), state: s.state, note: s.note.clone().into() }).collect();
+    ui.set_steps(ModelRc::new(VecModel::from(steps)));
     let rows: Vec<SnapshotRow> = view
         .rows
         .into_iter()
@@ -80,7 +97,8 @@ fn ensure_device_key(dir: &Path) -> anyhow::Result<String> {
 
 fn save_settings(dir: &Path, host: &str, tailscale: &str, port: &str, user: &str, fingerprint: &str) -> anyhow::Result<()> {
     let (host, tailscale, user, fingerprint) = (host.trim(), tailscale.trim(), user.trim(), fingerprint.trim());
-    anyhow::ensure!(!host.is_empty() && !user.is_empty(), "Indica servidor y usuario.");
+    anyhow::ensure!(!host.is_empty() || !tailscale.is_empty(), "Indica la dirección de Tailscale o la del Wi-Fi de casa.");
+    anyhow::ensure!(!user.is_empty(), "Indica el usuario.");
     anyhow::ensure!(fingerprint.starts_with("SHA256:"), "La huella del servidor es obligatoria (SHA256:...).");
     let port: u16 = port.trim().parse().map_err(|_| anyhow::anyhow!("Puerto no válido."))?;
     ensure_device_key(dir)?;
@@ -135,18 +153,17 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         let runtime = runtime.clone();
         let path = config_path.clone();
+        let key = config_dir.join(KEY_FILE);
         move || {
             let weak = weak.clone();
             let path = path.clone();
+            let key = key.clone();
             if let Some(ui) = weak.upgrade() {
                 ui.set_busy(true);
             }
             runtime.spawn(async move {
-                let (view, route) = match fetch(&path).await {
-                    Ok(v) => v,
-                    Err(e) => (error_view(&e), String::new()),
-                };
-                let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, view, route, true));
+                let (view, route, ok) = fetch(&path, &key).await;
+                let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, view, route, ok));
             });
         }
     };
@@ -194,9 +211,36 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
 
     setup_updates(&ui);
 
-    if config_path.exists() {
-        refresh();
+    // Android dibuja bajo la barra de estado y la de navegación: se deja ese margen.
+    #[cfg(target_os = "android")]
+    {
+        ui.set_inset_top(36.0);
+        ui.set_inset_bottom(56.0);
     }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_copy_key(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = ui.get_public_key().to_string();
+            ui.set_key_message(match copy_to_clipboard(&text) {
+                Ok(()) => "Clave copiada. Pégala donde la necesites.".into(),
+                Err(e) => format!("No se pudo copiar: {e:#}").into(),
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_share_key(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = ui.get_public_key().to_string();
+            if let Err(e) = share(&text) {
+                ui.set_key_message(format!("No se pudo compartir: {e:#}").into());
+            }
+        });
+    }
+
+    refresh();
     ui.run()
 }
 
@@ -240,6 +284,23 @@ fn setup_updates(ui: &MainWindow) {
             }
         });
     });
+}
+
+#[cfg(target_os = "android")]
+fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
+    update::android::copy_text(text)
+}
+#[cfg(not(target_os = "android"))]
+fn copy_to_clipboard(_: &str) -> anyhow::Result<()> {
+    anyhow::bail!("solo disponible en Android")
+}
+#[cfg(target_os = "android")]
+fn share(text: &str) -> anyhow::Result<()> {
+    update::android::share_text(text)
+}
+#[cfg(not(target_os = "android"))]
+fn share(_: &str) -> anyhow::Result<()> {
+    anyhow::bail!("solo disponible en Android")
 }
 
 #[cfg(target_os = "android")]

@@ -37,14 +37,22 @@ pub struct Ssh {
 impl Ssh {
     /// Conecta por la red local y, si no responde en pocos segundos, por Tailscale (VPN).
     pub async fn connect(cfg: &ServerConfig) -> Result<Self> {
-        let mut routes = vec![(cfg.host.trim().to_string(), "Wi-Fi local")];
-        if let Some(ts) = cfg.tailscale_host.as_deref().map(str::trim).filter(|h| !h.is_empty() && *h != cfg.host.trim()) {
+        // Tailscale primero: funciona igual en casa y fuera (Wi-Fi o datos). El Wi-Fi local es el respaldo.
+        let mut routes: Vec<(String, &str)> = Vec::new();
+        if let Some(ts) = cfg.tailscale_host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
             routes.push((ts.to_string(), "Tailscale"));
+        }
+        let local = cfg.host.trim();
+        if !local.is_empty() && !routes.iter().any(|(h, _)| h == local) {
+            routes.push((local.to_string(), "Wi-Fi local"));
+        }
+        if routes.is_empty() {
+            bail!("No se pudo conectar: falta la dirección del servidor.");
         }
         let last = routes.len() - 1;
         let mut errors = Vec::new();
         for (i, (host, label)) in routes.into_iter().enumerate() {
-            let wait = if i == last { Duration::from_secs(15) } else { Duration::from_secs(4) };
+            let wait = if i == last { Duration::from_secs(15) } else { Duration::from_secs(6) };
             match tokio::time::timeout(wait, Self::connect_to(cfg, &host)).await {
                 Ok(Ok(mut ssh)) => {
                     ssh.route = label.to_string();

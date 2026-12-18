@@ -100,7 +100,7 @@ pub mod android {
 
     const APK_NAME: &str = "holos-update.apk";
 
-    fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> anyhow::Result<T> {
+    pub(crate) fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> anyhow::Result<T> {
         let ctx = ndk_context::android_context();
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }?;
         let mut env = vm.attach_current_thread()?;
@@ -174,6 +174,57 @@ pub mod android {
             };
             env.call_method(&cursor, "close", "()V", &[])?;
             Ok(status)
+        })
+    }
+
+    /// Copia texto al portapapeles del sistema.
+    pub fn copy_text(text: &str) -> anyhow::Result<()> {
+        with_env(|env, activity| {
+            let name = env.new_string("clipboard")?;
+            let manager = env
+                .call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?
+                .l()?;
+            let label = env.new_string("Clave de Holos Server Desk")?;
+            let value = env.new_string(text)?;
+            let clip = env
+                .call_static_method(
+                    "android/content/ClipData",
+                    "newPlainText",
+                    "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                    &[JValue::Object(&label), JValue::Object(&value)],
+                )?
+                .l()?;
+            env.call_method(&manager, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[JValue::Object(&clip)])?;
+            Ok(())
+        })
+    }
+
+    /// Abre el menú «Compartir» del sistema con el texto (Telegram, WhatsApp, correo…).
+    pub fn share_text(text: &str) -> anyhow::Result<()> {
+        with_env(|env, activity| {
+            let action = env.new_string("android.intent.action.SEND")?;
+            let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+            let mime = env.new_string("text/plain")?;
+            env.call_method(&intent, "setType", "(Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&mime)])?;
+            let extra = env.new_string("android.intent.extra.TEXT")?;
+            let value = env.new_string(text)?;
+            env.call_method(
+                &intent,
+                "putExtra",
+                "(Ljava/lang/String;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                &[JValue::Object(&extra), JValue::Object(&value)],
+            )?;
+            let title = env.new_string("Enviar clave pública")?;
+            let chooser = env
+                .call_static_method(
+                    "android/content/Intent",
+                    "createChooser",
+                    "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                    &[JValue::Object(&intent), JValue::Object(&title)],
+                )?
+                .l()?;
+            env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&chooser)])?;
+            Ok(())
         })
     }
 

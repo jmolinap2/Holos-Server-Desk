@@ -12,6 +12,80 @@ pub struct Row {
     pub images: bool,
 }
 
+/// Un paso de la conexión: `state` 0 = pendiente, 1 = listo, 2 = falla.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub label: String,
+    pub state: i32,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diagnosis {
+    pub steps: Vec<Step>,
+    pub headline: String,
+    pub help: String,
+}
+
+fn step(label: &str, state: i32, note: &str) -> Step {
+    Step { label: label.into(), state, note: note.into() }
+}
+
+/// Explica en llano en qué paso está la conexión y qué hacer. `outcome`: Ok(ruta) o Err(mensaje).
+pub fn diagnose(configured: bool, has_key: bool, outcome: &Result<String, String>) -> Diagnosis {
+    const L: [&str; 5] = [
+        "Servidor configurado",
+        "Clave de este teléfono",
+        "Conexión con el servidor",
+        "Teléfono autorizado en el servidor",
+        "Respaldos leídos",
+    ];
+    let mk = |states: [i32; 5], notes: [&str; 5]| -> Vec<Step> {
+        (0..5).map(|i| step(L[i], states[i], notes[i])).collect()
+    };
+    if !configured {
+        return Diagnosis {
+            steps: mk([2, 0, 0, 0, 0], ["Faltan los datos del servidor", "", "", "", ""]),
+            headline: "Falta configurar la conexión".into(),
+            help: "Toca Ajustes y escribe la IP del servidor, el usuario y la huella.".into(),
+        };
+    }
+    if !has_key {
+        return Diagnosis {
+            steps: mk([1, 2, 0, 0, 0], ["", "Todavía no se generó", "", "", ""]),
+            headline: "Falta la clave de este teléfono".into(),
+            help: "En Ajustes → Este dispositivo toca «Generar clave del dispositivo».".into(),
+        };
+    }
+    match outcome {
+        Ok(route) => Diagnosis {
+            steps: mk([1, 1, 1, 1, 1], ["", "", &format!("Por {route}"), "", ""]),
+            headline: "Conectado".into(),
+            help: String::new(),
+        },
+        Err(msg) if msg.contains("rechazó la clave") => Diagnosis {
+            steps: mk([1, 1, 1, 2, 0], ["", "", "El servidor respondió", "El servidor no conoce la clave de este teléfono", ""]),
+            headline: "Falta autorizar este teléfono en el servidor".into(),
+            help: "En Ajustes → Este dispositivo toca «Copiar» (o «Enviar») y agrega esa línea al archivo ~/.ssh/authorized_keys del usuario en el servidor. Después toca Actualizar.".into(),
+        },
+        Err(msg) if msg.contains("Huella") => Diagnosis {
+            steps: mk([1, 1, 2, 0, 0], ["", "", "La huella del servidor no coincide", "", ""]),
+            headline: "La huella del servidor no coincide".into(),
+            help: "Revisa la huella en Ajustes. Si cambiaste el servidor, escribe la nueva; si no, no sigas: podría no ser tu servidor.".into(),
+        },
+        Err(msg) if msg.contains("No se pudo conectar") || msg.contains("sin respuesta") => Diagnosis {
+            steps: mk([1, 1, 2, 0, 0], ["", "", "No responde por Tailscale ni por el Wi-Fi de casa", "", ""]),
+            headline: "No se alcanza el servidor".into(),
+            help: "Comprueba que la laptop servidor esté encendida. Comprueba que Tailscale esté activo en el teléfono y en la laptop, y que la IP 100.x.x.x de Ajustes sea la correcta.".into(),
+        },
+        Err(msg) => Diagnosis {
+            steps: mk([1, 1, 1, 1, 2], ["", "", "", "", "No se pudieron leer los respaldos"]),
+            headline: "El servidor respondió, pero falló la lectura".into(),
+            help: msg.chars().take(300).collect(),
+        },
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub ok: bool,
@@ -21,6 +95,7 @@ pub struct View {
     pub schedule: String,
     pub rows: Vec<Row>,
     pub log: String,
+    pub steps: Vec<Step>,
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -96,6 +171,7 @@ pub fn build_view(status: &BackupStatus, now_epoch: i64) -> View {
         schedule: status.schedule.snapshot.as_deref().map_or("—".into(), describe_cron),
         rows,
         log: status.log_tail.clone(),
+        steps: Vec::new(),
     }
 }
 
@@ -125,6 +201,23 @@ mod tests {
         assert_eq!(display_name("raro"), "raro");
         assert_eq!(human_size(383_000_000), "365 MB");
         assert_eq!(human_size(1_207_959_552), "1.1 GB");
+    }
+
+    #[test]
+    fn diagnostico_de_clave_rechazada() {
+        let d = diagnose(true, true, &Err("El servidor rechazó la clave SSH".into()));
+        assert_eq!(d.steps[3].state, 2);
+        assert_eq!(d.steps[2].state, 1);
+        assert!(d.headline.contains("autorizar"));
+    }
+
+    #[test]
+    fn diagnostico_sin_configuracion_ni_clave_ni_red() {
+        assert_eq!(diagnose(false, false, &Err("x".into())).steps[0].state, 2);
+        assert_eq!(diagnose(true, false, &Err("x".into())).steps[1].state, 2);
+        let d = diagnose(true, true, &Err("No se pudo conectar al servidor. Wi-Fi local (a): sin respuesta".into()));
+        assert_eq!(d.steps[2].state, 2);
+        assert!(diagnose(true, true, &Ok("Tailscale".into())).steps.iter().all(|s| s.state == 1));
     }
 
     #[test]

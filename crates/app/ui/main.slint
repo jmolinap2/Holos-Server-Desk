@@ -48,6 +48,12 @@ export struct SnapshotRow {
     images: bool,
 }
 
+export struct StepRow {
+    label: string,
+    state: int,
+    note: string,
+}
+
 component Card inherits Rectangle {
     background: T.card;
     border-radius: T.r-l;
@@ -118,22 +124,49 @@ component SecondaryButton inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-component IconButton inherits Rectangle {
-    in property <string> glyph;
+// Botón de texto pequeño para la barra superior (los símbolos ⟳ y ⚙ no existen en la fuente de Android).
+component BarButton inherits Rectangle {
+    in property <string> text;
     in property <bool> enabled: true;
     callback clicked();
-    width: 44px;
-    height: 44px;
+    height: 36px;
+    width: label.preferred-width + 24px;
     border-radius: T.r-m;
+    border-width: 1px;
+    border-color: T.border-strong;
     background: touch.pressed ? T.raised : transparent;
-    Text {
-        text: root.glyph;
+    label := Text {
+        text: root.text;
         color: root.enabled ? T.text-primary : T.text-disabled;
-        font-size: 20px;
+        font-size: T.body-s;
+        font-weight: 500;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+// Una fila de la lista de pasos: nunca solo color (siempre texto: Listo / Falta / Pendiente).
+component StepItem inherits HorizontalLayout {
+    in property <StepRow> item;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 12px;
+    Rectangle {
+        width: 10px; height: 10px; y: 5px;
+        border-radius: 5px;
+        background: item.state == 1 ? T.success : (item.state == 2 ? T.danger : T.border-strong);
+    }
+    VerticalLayout {
+        spacing: 2px;
+        Text { text: item.label; color: item.state == 0 ? T.text-tertiary : T.text-primary; font-size: T.body; font-weight: 500; wrap: word-wrap; }
+        if item.note != "": Text { text: item.note; color: item.state == 2 ? T.danger : T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+    }
+    Text {
+        text: item.state == 1 ? "Listo" : (item.state == 2 ? "Falta" : "Pendiente");
+        color: item.state == 1 ? T.success : (item.state == 2 ? T.danger : T.text-tertiary);
+        font-size: T.label; font-weight: 600; vertical-alignment: top;
+    }
 }
 
 component Field inherits VerticalLayout {
@@ -172,10 +205,16 @@ export component MainWindow inherits Window {
     preferred-width: 460px;
     preferred-height: 780px;
 
+    in property <length> inset-top: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <[StepRow]> steps: [];
+    in property <string> key-message;
+    callback copy-key();
+    callback share-key();
     in property <bool> busy: false;
     in property <bool> has-data: false;
-    in property <string> state-title: "Sin datos todavía";
-    in property <string> state-detail: "Pulsa ⟳ para consultar el servidor.";
+    in property <string> state-title: "Consultando el servidor…";
+    in property <string> state-detail: "";
     in property <bool> state-ok: false;
     in property <string> free-text: "—";
     in property <string> schedule-text: "—";
@@ -202,11 +241,11 @@ export component MainWindow inherits Window {
     // ───────────── Ajustes ─────────────
     if show-settings: VerticalLayout {
         Rectangle {
-            height: 56px;
+            height: 56px + root.inset-top;
             background: T.bar;
             HorizontalLayout {
-                padding-left: 4px; padding-right: 16px; spacing: 4px;
-                IconButton { glyph: "←"; y: 6px; clicked => { root.show-settings = false; } }
+                padding-top: root.inset-top; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                BarButton { text: "‹ Volver"; y: 10px; clicked => { root.show-settings = false; } }
                 Text { text: "Conexión"; color: T.text-primary; font-size: T.title; font-weight: 600; vertical-alignment: center; }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: T.border-subtle; }
@@ -214,7 +253,9 @@ export component MainWindow inherits Window {
         ScrollView {
             VerticalLayout {
                 padding: 16px;
+                padding-bottom: 16px + root.inset-bottom;
                 spacing: 24px;
+                alignment: start;
 
                 VerticalLayout {
                     spacing: 12px;
@@ -222,12 +263,17 @@ export component MainWindow inherits Window {
                     Card {
                         VerticalLayout {
                             padding: 16px; spacing: 16px;
-                            Field { label: "En casa (Wi-Fi)"; placeholder: "192.168.x.x"; value <=> root.cfg-host; }
                             Field {
-                                label: "Fuera de casa (Tailscale)";
+                                label: "Servidor por Tailscale (recomendado)";
                                 placeholder: "100.x.x.x";
-                                hint: "Igual que VPS Desk: con la app de Tailscale activa en el teléfono. Se usa si el Wi-Fi no responde.";
+                                hint: "Funciona en casa y fuera, con Wi-Fi o datos, igual que VPS Desk. Requiere la app de Tailscale activa en el teléfono.";
                                 value <=> root.cfg-tailscale;
+                            }
+                            Field {
+                                label: "Servidor en el Wi-Fi de casa (opcional)";
+                                placeholder: "192.168.x.x";
+                                hint: "Se usa si Tailscale no responde.";
+                                value <=> root.cfg-host;
                             }
                             HorizontalLayout {
                                 spacing: 12px;
@@ -272,10 +318,16 @@ export component MainWindow inherits Window {
                                 height: 96px;
                                 TextEdit { text: root.public-key; read-only: true; wrap: word-wrap; font-size: T.label; width: parent.width; height: parent.height; }
                             }
-                            SecondaryButton {
-                                text: root.public-key == "" ? "Generar clave del dispositivo" : "Mostrar clave pública";
+                            if root.public-key == "": PrimaryButton {
+                                text: "Generar clave del dispositivo";
                                 clicked => { root.generate-key(); }
                             }
+                            if root.public-key != "": HorizontalLayout {
+                                spacing: 12px;
+                                PrimaryButton { text: "Copiar"; clicked => { root.copy-key(); } }
+                                SecondaryButton { text: "Enviar…"; clicked => { root.share-key(); } }
+                            }
+                            if root.key-message != "": Text { text: root.key-message; color: T.accent-text; font-size: T.body-s; wrap: word-wrap; }
                         }
                     }
                 }
@@ -297,21 +349,20 @@ export component MainWindow inherits Window {
     // ───────────── Estado ─────────────
     if !show-settings: VerticalLayout {
         Rectangle {
-            height: 64px;
+            height: 64px + root.inset-top;
             background: T.bar;
             HorizontalLayout {
-                padding-left: 16px; padding-right: 8px; spacing: 4px;
+                padding-top: root.inset-top; padding-left: 16px; padding-right: 16px; spacing: 8px;
                 VerticalLayout {
                     alignment: center; spacing: 2px;
                     Text { text: "Holos Server"; color: T.text-primary; font-size: T.title; font-weight: 600; }
                     Text {
-                        text: root.route-text != "" ? "Respaldos · conectado por " + root.route-text : "Respaldos de la laptop servidor";
-                        color: T.text-tertiary; font-size: T.label;
+                        text: root.route-text != "" ? "Conectado por " + root.route-text : (root.busy ? "Conectando…" : "Sin conexión");
+                        color: root.route-text != "" ? T.success : T.text-tertiary; font-size: T.label; font-weight: 500;
                     }
                 }
-                if root.busy: Spinner { width: 44px; height: 44px; y: 10px; indeterminate: true; }
-                if !root.busy: IconButton { glyph: "⟳"; y: 10px; clicked => { root.refresh(); } }
-                IconButton { glyph: "⚙"; y: 10px; clicked => { root.show-settings = true; } }
+                BarButton { text: root.busy ? "Consultando…" : "Actualizar"; enabled: !root.busy; y: 14px; clicked => { root.refresh(); } }
+                BarButton { text: "Ajustes"; y: 14px; clicked => { root.show-settings = true; } }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: T.border-subtle; }
         }
@@ -319,7 +370,9 @@ export component MainWindow inherits Window {
         ScrollView {
             VerticalLayout {
                 padding: 16px;
+                padding-bottom: 16px + root.inset-bottom;
                 spacing: 12px;
+                alignment: start;
 
                 if root.update-visible: Rectangle {
                     background: T.info-subtle;
@@ -342,29 +395,48 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Estado general
+                // Resumen: qué pasa y qué hacer
                 Card {
                     VerticalLayout {
                         padding: 16px; spacing: 8px;
                         HorizontalLayout {
                             alignment: start;
                             Pill {
-                                text: !root.has-data ? "Sin consultar" : (root.state-ok ? "Todo en orden" : "Requiere atención");
-                                tone: !root.has-data ? T.text-secondary : (root.state-ok ? T.success : T.warning);
-                                fill: !root.has-data ? T.inset : (root.state-ok ? T.success-subtle : T.warning-subtle);
+                                text: root.busy ? "Consultando" : (root.state-ok ? "Todo en orden" : "Requiere atención");
+                                tone: root.busy ? T.text-secondary : (root.state-ok ? T.success : T.warning);
+                                fill: root.busy ? T.inset : (root.state-ok ? T.success-subtle : T.warning-subtle);
                             }
                         }
                         Text { text: root.state-title; color: T.text-primary; font-size: T.headline; font-weight: 600; wrap: word-wrap; }
-                        Text { text: root.state-detail; color: T.text-secondary; font-size: T.body-s; wrap: word-wrap; }
+                        if root.state-detail != "": Text { text: root.state-detail; color: T.text-secondary; font-size: T.body-s; wrap: word-wrap; }
+                        if !root.state-ok && !root.busy: SecondaryButton {
+                            text: "Abrir Ajustes de conexión";
+                            clicked => { root.show-settings = true; }
+                        }
                     }
                 }
 
-                HorizontalLayout {
+                // Estado de la conexión, paso a paso
+                if root.steps.length > 0: VerticalLayout {
+                    spacing: 12px;
+                    Overline { text: "Conexión, paso a paso"; }
+                    Card {
+                        VerticalLayout {
+                            padding-left: 16px; padding-right: 16px; padding-top: 4px; padding-bottom: 4px;
+                            for step[i] in root.steps: VerticalLayout {
+                                if i > 0: Rectangle { height: 1px; background: T.border-subtle; }
+                                StepItem { item: step; }
+                            }
+                        }
+                    }
+                }
+
+                if root.has-data: HorizontalLayout {
                     spacing: 12px;
                     Metric { caption: "Espacio libre"; value: root.free-text; note: "Pendrive D:"; }
                     Metric { caption: "Snapshots"; value: root.count-text; note: "verificados / total"; }
                 }
-                Metric { caption: "Programación"; value: root.schedule-text; note: ""; height: 84px; }
+                if root.has-data: Metric { caption: "Programación"; value: root.schedule-text; note: ""; height: 84px; }
 
                 if root.has-data: Overline { text: "Historial de snapshots"; }
 
