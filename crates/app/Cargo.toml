@@ -35,6 +35,7 @@ slint = { version = "1", default-features = false, features = ["std", "compat-1-
 [package.metadata.android]
 package = "com.holos.serverdesk"
 apk_name = "HolosServerDesk"
+resources = "res"
 build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.sdk]
@@ -43,6 +44,7 @@ target_sdk_version = 34
 
 [package.metadata.android.application]
 label = "Holos Server Desk"
+icon = "@mipmap/ic_launcher"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"

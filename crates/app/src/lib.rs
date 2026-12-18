@@ -53,6 +53,9 @@ async fn fetch(config_path: &Path, key_path: &Path) -> (View, String, bool) {
                 rows: vec![],
                 log: String::new(),
                 steps: d.steps,
+                badge: "Requiere atención".into(),
+                action: d.action,
+                schedule_note: String::new(),
             };
             (view, String::new(), false)
         }
@@ -74,6 +77,9 @@ fn apply(ui: &MainWindow, view: View, route: String, has_data: bool) {
         .map(|r| SnapshotRow { title: r.title.into(), detail: r.detail.into(), ok: r.ok, images: r.images })
         .collect();
     ui.set_state_ok(view.ok);
+    ui.set_state_badge(SharedString::from(view.badge));
+    ui.set_action_kind(view.action);
+    ui.set_schedule_note(SharedString::from(view.schedule_note));
     ui.set_state_title(SharedString::from(view.title));
     ui.set_state_detail(SharedString::from(view.detail));
     ui.set_free_text(SharedString::from(view.free));
@@ -136,7 +142,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         Err(_) => {
             ui.set_cfg_port("2222".into());
             ui.set_cfg_user("".into());
-            ui.set_show_settings(true);
+            ui.set_tab(2);
         }
     }
     if let Ok(text) = std::fs::read_to_string(config_dir.join(KEY_FILE)) {
@@ -201,7 +207,12 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
             match saved {
                 Ok(()) => {
                     ui.set_settings_message("".into());
-                    ui.set_show_settings(false);
+                    if let Ok(text) = std::fs::read_to_string(dir.join(KEY_FILE)) {
+                        if let Ok(line) = keygen::public_line(&text) {
+                            ui.set_public_key(line.into());
+                        }
+                    }
+                    ui.set_tab(0);
                     refresh();
                 }
                 Err(e) => ui.set_settings_message(format!("{e:#}").into()),
@@ -209,6 +220,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         });
     }
 
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     setup_updates(&ui);
 
     // Android dibuja bajo la barra de estado y la de navegación: se deja ese margen.

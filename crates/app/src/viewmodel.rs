@@ -25,6 +25,8 @@ pub struct Diagnosis {
     pub steps: Vec<Step>,
     pub headline: String,
     pub help: String,
+    /// 0 = ninguna, 1 = copiar la clave del teléfono, 2 = abrir los ajustes de conexión.
+    pub action: i32,
 }
 
 fn step(label: &str, state: i32, note: &str) -> Step {
@@ -47,14 +49,16 @@ pub fn diagnose(configured: bool, has_key: bool, outcome: &Result<String, String
         return Diagnosis {
             steps: mk([2, 0, 0, 0, 0], ["Faltan los datos del servidor", "", "", "", ""]),
             headline: "Falta configurar la conexión".into(),
-            help: "Toca Ajustes y escribe la IP del servidor, el usuario y la huella.".into(),
+            help: "Abre Ajustes y escribe la IP de Tailscale, el usuario y la huella del servidor.".into(),
+            action: 2,
         };
     }
     if !has_key {
         return Diagnosis {
             steps: mk([1, 2, 0, 0, 0], ["", "Todavía no se generó", "", "", ""]),
             headline: "Falta la clave de este teléfono".into(),
-            help: "En Ajustes → Este dispositivo toca «Generar clave del dispositivo».".into(),
+            help: "En la pestaña Conexión toca «Generar clave del dispositivo».".into(),
+            action: 2,
         };
     }
     match outcome {
@@ -62,26 +66,31 @@ pub fn diagnose(configured: bool, has_key: bool, outcome: &Result<String, String
             steps: mk([1, 1, 1, 1, 1], ["", "", &format!("Por {route}"), "", ""]),
             headline: "Conectado".into(),
             help: String::new(),
+            action: 0,
         },
         Err(msg) if msg.contains("rechazó la clave") => Diagnosis {
             steps: mk([1, 1, 1, 2, 0], ["", "", "El servidor respondió", "El servidor no conoce la clave de este teléfono", ""]),
-            headline: "Falta autorizar este teléfono en el servidor".into(),
-            help: "En Ajustes → Este dispositivo toca «Copiar» (o «Enviar») y agrega esa línea al archivo ~/.ssh/authorized_keys del usuario en el servidor. Después toca Actualizar.".into(),
+            headline: "Falta autorizar este teléfono".into(),
+            help: "El servidor responde, pero no conoce la clave de este teléfono. Se autoriza una sola vez: copia la clave y agrégala a ~/.ssh/authorized_keys del usuario en el servidor. Después toca actualizar.".into(),
+            action: 1,
         },
         Err(msg) if msg.contains("Huella") => Diagnosis {
             steps: mk([1, 1, 2, 0, 0], ["", "", "La huella del servidor no coincide", "", ""]),
             headline: "La huella del servidor no coincide".into(),
             help: "Revisa la huella en Ajustes. Si cambiaste el servidor, escribe la nueva; si no, no sigas: podría no ser tu servidor.".into(),
+            action: 2,
         },
         Err(msg) if msg.contains("No se pudo conectar") || msg.contains("sin respuesta") => Diagnosis {
             steps: mk([1, 1, 2, 0, 0], ["", "", "No responde por Tailscale ni por el Wi-Fi de casa", "", ""]),
             headline: "No se alcanza el servidor".into(),
             help: "Comprueba que la laptop servidor esté encendida. Comprueba que Tailscale esté activo en el teléfono y en la laptop, y que la IP 100.x.x.x de Ajustes sea la correcta.".into(),
+            action: 2,
         },
         Err(msg) => Diagnosis {
             steps: mk([1, 1, 1, 1, 2], ["", "", "", "", "No se pudieron leer los respaldos"]),
             headline: "El servidor respondió, pero falló la lectura".into(),
             help: msg.chars().take(300).collect(),
+            action: 0,
         },
     }
 }
@@ -96,6 +105,10 @@ pub struct View {
     pub rows: Vec<Row>,
     pub log: String,
     pub steps: Vec<Step>,
+    /// Insignia de estado: «Todo en orden» o «Requiere atención».
+    pub badge: String,
+    pub action: i32,
+    pub schedule_note: String,
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -152,9 +165,13 @@ pub fn build_view(status: &BackupStatus, now_epoch: i64) -> View {
         (true, Some(s)) => {
             let age = (now_epoch - s.epoch).max(0);
             let stale = age > STALE_HOURS * 3600;
-            let title = if stale { "Respaldo atrasado" } else { "Todo en orden" };
-            (!stale, title.to_string(),
-                format!("Último snapshot verificado {} ({}).", age_text(age), human_size(s.size_bytes)))
+            if stale {
+                (false, "Respaldo atrasado".to_string(),
+                    format!("Último snapshot verificado {} ({}).", age_text(age), human_size(s.size_bytes)))
+            } else {
+                (true, format!("Último respaldo {}", age_text(age)),
+                    format!("{} · {} · verificado", display_name(&s.name), human_size(s.size_bytes)))
+            }
         }
     };
     let rows = status.snapshots.iter().map(|s| Row {
@@ -172,6 +189,11 @@ pub fn build_view(status: &BackupStatus, now_epoch: i64) -> View {
         rows,
         log: status.log_tail.clone(),
         steps: Vec::new(),
+        badge: if ok { "Todo en orden" } else { "Requiere atención" }.into(),
+        action: 0,
+        schedule_note: status.schedule.watchdog.as_deref()
+            .map(|w| format!("vigilante {}", describe_cron(w).trim_start_matches("diario ")))
+            .unwrap_or_default(),
     }
 }
 
@@ -230,14 +252,16 @@ mod tests {
     fn healthy_when_recent_verified() {
         let v = build_view(&status(vec![snap("2026-12-17_0300.holosbackup.tar", 1000, true)], true), 1000 + 5 * 3600);
         assert!(v.ok);
-        assert_eq!(v.title, "Todo en orden");
-        assert!(v.detail.contains("hace 5 h"));
+        assert_eq!(v.badge, "Todo en orden");
+        assert!(v.title.contains("hace 5 h"));
+        assert!(v.detail.contains("verificado"));
     }
 
     #[test]
     fn stale_or_unverified_or_no_drive_is_not_ok() {
         let old = status(vec![snap("a_0300.holosbackup.tar", 0, true)], true);
         assert_eq!(build_view(&old, 30 * 3600).title, "Respaldo atrasado");
+        assert_eq!(build_view(&old, 30 * 3600).badge, "Requiere atención");
         let unverified = status(vec![snap("a_0300.holosbackup.tar", 0, false)], true);
         assert_eq!(build_view(&unverified, 100).title, "Sin respaldos verificados");
         assert_eq!(build_view(&status(vec![], false), 100).title, "Pendrive no disponible");
