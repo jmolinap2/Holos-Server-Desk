@@ -1,0 +1,9 @@
+/target
+*.toml.local
+config.toml
+*.key
+*.pem
+*_ed25519*
+*.apk
+*.keystore
+.env

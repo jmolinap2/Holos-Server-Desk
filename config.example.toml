@@ -1,0 +1,6 @@
+# Copia este archivo a %APPDATA%\HolosServerDesk\config.toml (fuera del repositorio) y ajusta los valores.
+host = "192.168.x.x"          # o la IP de Tailscale (100.x.x.x) fuera de casa
+port = 2222                    # sshd dentro de Debian (WSL)
+user = "usuario"
+key_path = "C:/Users/TU_USUARIO/.ssh/id_ed25519_holos"
+host_fingerprint = "SHA256:..." # huella del servidor; sin ella la app se niega a conectar
