@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 /// Datos de conexión. Vive fuera del repositorio (ver `config.example.toml`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerConfig {
+    /// Dirección en la red local (Wi-Fi de casa).
     pub host: String,
+    /// Dirección de Tailscale (VPN), igual que VPS Desk fuera de casa. Se usa si la local no responde.
+    #[serde(default)]
+    pub tailscale_host: Option<String>,
     #[serde(default = "default_port")]
     pub port: u16,
     pub user: String,

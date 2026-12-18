@@ -23,13 +23,14 @@ fn install_crash_log(dir: &Path) {
     }));
 }
 
-async fn fetch(config_path: &Path) -> anyhow::Result<View> {
+async fn fetch(config_path: &Path) -> anyhow::Result<(View, String)> {
     let cfg = ServerConfig::load(config_path)?;
     let ssh = Ssh::connect(&cfg).await?;
+    let route = ssh.route.clone();
     let result = read_status(&ssh, &cfg).await;
     let _ = ssh.close().await;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-    Ok(build_view(&result?, now))
+    Ok((build_view(&result?, now), route))
 }
 
 fn error_view(error: &anyhow::Error) -> View {
@@ -44,7 +45,12 @@ fn error_view(error: &anyhow::Error) -> View {
     }
 }
 
-fn apply(ui: &MainWindow, view: View) {
+fn apply(ui: &MainWindow, view: View, route: String, has_data: bool) {
+    let verified = view.rows.iter().filter(|r| r.ok).count();
+    let total = view.rows.len();
+    ui.set_count_text(if total > 0 { format!("{verified} / {total}") } else { "—".into() }.into());
+    ui.set_route_text(route.into());
+    ui.set_has_data(has_data);
     let rows: Vec<SnapshotRow> = view
         .rows
         .into_iter()
@@ -72,14 +78,15 @@ fn ensure_device_key(dir: &Path) -> anyhow::Result<String> {
     Ok(key.public_openssh)
 }
 
-fn save_settings(dir: &Path, host: &str, port: &str, user: &str, fingerprint: &str) -> anyhow::Result<()> {
-    let (host, user, fingerprint) = (host.trim(), user.trim(), fingerprint.trim());
+fn save_settings(dir: &Path, host: &str, tailscale: &str, port: &str, user: &str, fingerprint: &str) -> anyhow::Result<()> {
+    let (host, tailscale, user, fingerprint) = (host.trim(), tailscale.trim(), user.trim(), fingerprint.trim());
     anyhow::ensure!(!host.is_empty() && !user.is_empty(), "Indica servidor y usuario.");
     anyhow::ensure!(fingerprint.starts_with("SHA256:"), "La huella del servidor es obligatoria (SHA256:...).");
     let port: u16 = port.trim().parse().map_err(|_| anyhow::anyhow!("Puerto no válido."))?;
     ensure_device_key(dir)?;
     ServerConfig {
         host: host.into(),
+        tailscale_host: (!tailscale.is_empty()).then(|| tailscale.to_string()),
         port,
         user: user.into(),
         key_path: dir.join(KEY_FILE),
@@ -103,6 +110,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
     match ServerConfig::load(&config_path) {
         Ok(cfg) => {
             ui.set_cfg_host(cfg.host.into());
+            ui.set_cfg_tailscale(cfg.tailscale_host.unwrap_or_default().into());
             ui.set_cfg_port(cfg.port.to_string().into());
             ui.set_cfg_user(cfg.user.into());
             ui.set_cfg_fingerprint(cfg.host_fingerprint.unwrap_or_default().into());
@@ -134,11 +142,11 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                 ui.set_busy(true);
             }
             runtime.spawn(async move {
-                let view = match fetch(&path).await {
+                let (view, route) = match fetch(&path).await {
                     Ok(v) => v,
-                    Err(e) => error_view(&e),
+                    Err(e) => (error_view(&e), String::new()),
                 };
-                let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, view));
+                let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, view, route, true));
             });
         }
     };
@@ -168,6 +176,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
             let saved = save_settings(
                 &dir,
                 &ui.get_cfg_host(),
+                &ui.get_cfg_tailscale(),
                 &ui.get_cfg_port(),
                 &ui.get_cfg_user(),
                 &ui.get_cfg_fingerprint(),
