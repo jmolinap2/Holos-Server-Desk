@@ -50,12 +50,15 @@ jobs:
 
       - name: Versión
         run: |
-          # cargo-apk deriva el versionCode de la versión del paquete: (mayor*1e6 + menor*1e3 + parche)*100 + 1.
+          # cargo-apk fija el versionCode = (1<<24) | (mayor<<16) | (menor<<8) | parche (cada campo <= 255).
+          # Se reparte el nº de ejecución entre menor y parche; menor arranca en 1 para superar al APK local 0.1.0.
           RUN=$GITHUB_RUN_NUMBER
-          CODE=$(( (1000 + RUN) * 100 + 1 ))
+          MINOR=$(( 1 + RUN / 200 ))
+          PATCH=$(( RUN % 200 ))
+          CODE=$(( (1 << 24) | (MINOR << 8) | PATCH ))
           echo "CODE=$CODE" >> "$GITHUB_ENV"
-          echo "NAME=0.1.$RUN" >> "$GITHUB_ENV"
-          sed -i "0,/^version = .*/s//version = \"0.1.$RUN\"/" crates/app/Cargo.toml
+          echo "NAME=0.$MINOR.$PATCH" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"0.$MINOR.$PATCH\"/" crates/app/Cargo.toml
 
       - name: Pruebas
         run: cargo test --workspace
