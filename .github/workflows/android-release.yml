@@ -1,0 +1,97 @@
+name: Android Release
+
+# Con cada push a main compila el APK, lo firma con la clave estándar del usuario
+# (secreto ANDROID_DEBUG_KEYSTORE_B64, la misma convención de NuvTune y PrivateSandbox) y lo publica
+# en el release fijo `latest` del repo público de releases, junto con version.json.
+# La app instalada consulta ese version.json y ofrece actualizar.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release
+  cancel-in-progress: true
+
+env:
+  RELEASES_REPO: jmolinap2/holos-server-desk-releases
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Rust y cargo-apk
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-linux-android
+          cargo install cargo-apk --locked
+
+      - name: Restaurar la clave de firma
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Falta el secreto ANDROID_DEBUG_KEYSTORE_B64"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+
+      - name: Versión
+        run: |
+          # cargo-apk deriva el versionCode de la versión del paquete: (mayor*1e6 + menor*1e3 + parche)*100 + 1.
+          RUN=$GITHUB_RUN_NUMBER
+          CODE=$(( (1000 + RUN) * 100 + 1 ))
+          echo "CODE=$CODE" >> "$GITHUB_ENV"
+          echo "NAME=0.1.$RUN" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"0.1.$RUN\"/" crates/app/Cargo.toml
+
+      - name: Pruebas
+        run: cargo test --workspace
+
+      - name: Compilar y firmar el APK
+        env:
+          HOLOS_VERSION_CODE: ${{ env.CODE }}
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_NDK_LATEST_HOME }}
+          CARGO_APK_RELEASE_KEYSTORE: ${{ runner.temp }}/debug.keystore
+          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: android
+        run: cargo apk build --release -p holos_server_app --lib
+
+      - name: Verificar firma y versión
+        run: |
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          APK=target/release/apk/HolosServerDesk.apk
+          "$BT/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          grep -qi "395d5601dac8b86ae596312dd464177947c8ab0fa02f12112f06070044f58138" "$RUNNER_TEMP/certs.txt" \
+            || { echo "::error::La firma no es la clave estándar"; exit 1; }
+          "$BT/aapt" dump badging "$APK" | sed -n 1p | grep -q "versionCode='$CODE'" \
+            || { echo "::error::versionCode distinto"; exit 1; }
+          cp "$APK" "holos-$CODE.apk"
+          SHA=$(sha256sum "holos-$CODE.apk" | cut -d' ' -f1)
+          NOTES=$(git log -5 --pretty='• %s' | head -c 600)
+          jq -n --argjson c "$CODE" --arg n "$NAME" --arg u "holos-$CODE.apk" --arg s "$SHA" --arg no "$NOTES" --arg cm "$GITHUB_SHA" \
+            '{versionCode:$c,versionName:$n,apkUrl:$u,sha256:$s,notes:$no,commit:$cm}' > version.json
+          cat version.json
+
+      - name: Publicar en el repo de releases
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::Falta el secreto RELEASES_TOKEN"; exit 1; }
+          gh release view latest -R "$RELEASES_REPO" >/dev/null 2>&1 \
+            || gh release create latest -R "$RELEASES_REPO" --title "Última versión" --notes "Canal de actualización (automático)."
+          gh release upload latest "holos-$CODE.apk" -R "$RELEASES_REPO" --clobber
+          gh release upload latest version.json -R "$RELEASES_REPO" --clobber
+
+      - name: Verificar lo publicado
+        run: |
+          curl -fsSL "https://github.com/$RELEASES_REPO/releases/download/latest/version.json?c=$(date +%s)" | jq -e ".versionCode == $CODE"

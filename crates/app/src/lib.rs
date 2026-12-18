@@ -1,4 +1,5 @@
 //! Holos Server Desk: pantalla de estado de los respaldos de la laptop servidor (escritorio y Android).
+mod update;
 mod viewmodel;
 
 use holos_server_core::{config::ServerConfig, keygen, ssh::Ssh, status::read_status};
@@ -12,6 +13,15 @@ slint::include_modules!();
 
 const CONFIG_FILE: &str = "config.toml";
 const KEY_FILE: &str = "device_key";
+const CRASH_FILE: &str = "crash.txt";
+
+/// Un fallo (panic) deja su motivo en `crash.txt`; la app lo muestra al abrirse de nuevo.
+fn install_crash_log(dir: &Path) {
+    let path = dir.join(CRASH_FILE);
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::fs::write(&path, format!("{info}"));
+    }));
+}
 
 async fn fetch(config_path: &Path) -> anyhow::Result<View> {
     let cfg = ServerConfig::load(config_path)?;
@@ -81,8 +91,14 @@ fn save_settings(dir: &Path, host: &str, port: &str, user: &str, fingerprint: &s
 
 /// `config_dir`: carpeta privada de la app (configuración y clave del dispositivo).
 pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
+    install_crash_log(&config_dir);
     let ui = MainWindow::new()?;
     let config_path = config_dir.join(CONFIG_FILE);
+    if let Ok(text) = std::fs::read_to_string(config_dir.join(CRASH_FILE)) {
+        let _ = std::fs::remove_file(config_dir.join(CRASH_FILE));
+        ui.set_state_title("La app se cerró la última vez".into());
+        ui.set_state_detail(text.chars().take(600).collect::<String>().into());
+    }
 
     match ServerConfig::load(&config_path) {
         Ok(cfg) => {
@@ -167,10 +183,82 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         });
     }
 
+    setup_updates(&ui);
+
     if config_path.exists() {
         refresh();
     }
     ui.run()
+}
+
+/// Busca actualizaciones al abrir; en Android, el botón descarga, verifica el SHA-256 e instala.
+fn setup_updates(ui: &MainWindow) {
+    use std::sync::Mutex;
+    let pending: Arc<Mutex<Option<update::Manifest>>> = Arc::new(Mutex::new(None));
+
+    {
+        let weak = ui.as_weak();
+        let pending = pending.clone();
+        std::thread::spawn(move || {
+            if let Ok(Some(m)) = update::check(update::UPDATE_URL, update::current_version_code()) {
+                let text = format!("Hay una versión nueva: {}", m.version_name);
+                *pending.lock().unwrap() = Some(m);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_update_text(text.into());
+                    ui.set_update_visible(true);
+                });
+            }
+        });
+    }
+
+    let weak = ui.as_weak();
+    ui.on_install_update(move || {
+        let Some(manifest) = pending.lock().unwrap().clone() else { return };
+        let weak = weak.clone();
+        if let Some(ui) = weak.upgrade() {
+            ui.set_update_busy(true);
+        }
+        std::thread::spawn(move || {
+            let say = |text: String, busy: bool| {
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_update_text(text.into());
+                    ui.set_update_busy(busy);
+                });
+            };
+            match download_and_install(&manifest, &say) {
+                Ok(()) => say("Confirma la instalación en la ventana del sistema.".into(), false),
+                Err(e) => say(format!("No se pudo actualizar: {e:#}"), false),
+            }
+        });
+    });
+}
+
+#[cfg(target_os = "android")]
+fn download_and_install(manifest: &update::Manifest, say: &dyn Fn(String, bool)) -> anyhow::Result<()> {
+    use update::android as a;
+    let url = manifest.apk_full_url(update::UPDATE_URL)?;
+    say("Descargando…".into(), true);
+    let id = a::start_download(&url)?;
+    let mut waited = 0;
+    loop {
+        match a::download_status(id)? {
+            8 => break,
+            16 | 0 => anyhow::bail!("La descarga falló."),
+            _ => {}
+        }
+        waited += 1;
+        anyhow::ensure!(waited < 600, "La descarga tardó demasiado.");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    say("Verificando…".into(), true);
+    let sha = update::sha256_file(&a::apk_path()?)?;
+    anyhow::ensure!(sha.eq_ignore_ascii_case(&manifest.sha256), "El SHA-256 no coincide: se descarta el APK.");
+    a::install(id)
+}
+
+#[cfg(not(target_os = "android"))]
+fn download_and_install(_: &update::Manifest, _: &dyn Fn(String, bool)) -> anyhow::Result<()> {
+    anyhow::bail!("La actualización automática solo funciona en Android.")
 }
 
 #[cfg(target_os = "android")]
@@ -179,4 +267,19 @@ fn android_main(app: slint::android::AndroidApp) {
     let dir = app.internal_data_path().unwrap_or_else(|| PathBuf::from("."));
     slint::android::init(app).expect("iniciar el backend de Android");
     run(dir).expect("ejecutar la app");
+}
+
+/// Skia (precompilado con libc++ de LLVM 19+) llama a `std::__ndk1::__hash_memory`, que no existe en el
+/// libc++ del NDK 27 ni en el del sistema Android; sin él la librería no carga (dlopen failed).
+/// Se aporta aquí con un hash FNV-1a: solo debe ser determinista dentro del proceso (lo usa para tablas hash).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn _ZNSt6__ndk113__hash_memoryEPKvm(ptr: *const u8, len: usize) -> usize {
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash as usize
 }
