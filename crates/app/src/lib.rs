@@ -1,13 +1,19 @@
-//! Holos Server Desk: pantalla de estado de los respaldos de la laptop servidor (escritorio y Android).
+//! Holos Server Desk: ver y gestionar los respaldos de la laptop servidor (escritorio y Android).
 mod update;
 mod viewmodel;
 
-use holos_server_core::{config::ServerConfig, control, keygen, ssh::Ssh, status::read_status};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use holos_server_core::{
+    config::ServerConfig,
+    control::{execute, Action},
+    keygen,
+    ssh::Ssh,
+    status::{read_status, BackupStatus, Images, Settings},
+};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-use viewmodel::{build_view, diagnose, View};
+use std::time::Duration;
+use viewmodel::{build_view, describe, diagnose, Diagnosis};
 
 slint::include_modules!();
 
@@ -23,78 +29,134 @@ fn install_crash_log(dir: &Path) {
     }));
 }
 
-async fn fetch_inner(config_path: &Path) -> anyhow::Result<(View, String)> {
-    let cfg = ServerConfig::load(config_path)?;
-    let ssh = Ssh::connect(&cfg).await?;
+/// Cada cuánto se vuelve a consultar mientras el servidor está trabajando.
+const POLL: Duration = Duration::from_secs(4);
+
+/// Abre una sesión, ejecuta la orden (si hay) y lee el estado resultante: (estado, ruta de conexión).
+async fn session(config_path: &Path, action: Option<&Action>) -> anyhow::Result<(BackupStatus, String)> {
+    let ssh = Ssh::connect(&ServerConfig::load(config_path)?).await?;
+    let result = async {
+        if let Some(action) = action {
+            execute(&ssh, action).await?;
+            // Lo que se lanza en segundo plano tarda un instante en empezar.
+            if matches!(action, Action::Backup { .. } | Action::Verify(_)) {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
+        }
+        read_status(&ssh).await
+    }
+    .await;
     let route = ssh.route.clone();
-    let result = read_status(&ssh, &cfg).await;
     let _ = ssh.close().await;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-    Ok((build_view(&result?, now), route))
+    Ok((result?, route))
 }
 
-/// Consulta el servidor y siempre devuelve algo que mostrar: los datos, o el paso que falla y qué hacer.
-async fn fetch(config_path: &Path, key_path: &Path) -> (View, String, bool) {
-    let configured = ServerConfig::load(config_path).is_ok();
-    let has_key = key_path.exists();
-    match fetch_inner(config_path).await {
-        Ok((mut view, route)) => {
-            view.steps = diagnose(true, true, &Ok(route.clone())).steps;
-            (view, route, true)
-        }
-        Err(e) => {
-            let d = diagnose(configured, has_key, &Err(format!("{e:#}")));
-            let view = View {
-                ok: false,
-                title: d.headline,
-                detail: d.help,
-                free: "—".into(),
-                schedule: "—".into(),
-                rows: vec![],
-                log: String::new(),
-                steps: d.steps,
-                badge: "Requiere atención".into(),
-                action: d.action,
-                schedule_note: String::new(),
-                paused: false,
-                time: String::new(),
-                script: String::new(),
-            };
-            (view, String::new(), false)
-        }
+fn to_form(s: &Settings) -> ScheduleForm {
+    ScheduleForm {
+        automatic: !s.paused,
+        weekly: s.weekly,
+        day: s.day.into(),
+        hour: s.hour.into(),
+        minute: s.minute.into(),
+        images: match s.images {
+            Images::Weekly => 0,
+            Images::Always => 1,
+            Images::Never => 2,
+        },
+        keep_days: s.keep_days.into(),
+        keep_weeks: s.keep_weeks.into(),
     }
 }
 
-fn apply(ui: &MainWindow, view: View, route: String, has_data: bool) {
-    let verified = view.rows.iter().filter(|r| r.ok).count();
-    let total = view.rows.len();
-    ui.set_count_text(if total > 0 { format!("{verified} / {total}") } else { "—".into() }.into());
-    ui.set_route_text(route.into());
-    ui.set_has_data(has_data);
+fn from_form(f: &ScheduleForm) -> Settings {
+    let byte = |n: i32| n.clamp(0, 255) as u8;
+    Settings {
+        weekly: f.weekly,
+        day: byte(f.day),
+        hour: byte(f.hour),
+        minute: byte(f.minute),
+        paused: !f.automatic,
+        images: match f.images {
+            1 => Images::Always,
+            2 => Images::Never,
+            _ => Images::Weekly,
+        },
+        keep_days: byte(f.keep_days),
+        keep_weeks: byte(f.keep_weeks),
+    }
+}
+
+fn set_steps(ui: &MainWindow, d: &Diagnosis) {
     let steps: Vec<StepRow> =
-        view.steps.iter().map(|s| StepRow { label: s.label.clone().into(), state: s.state, note: s.note.clone().into() }).collect();
+        d.steps.iter().map(|s| StepRow { label: s.label.clone().into(), state: s.state, note: s.note.clone().into() }).collect();
     ui.set_steps(ModelRc::new(VecModel::from(steps)));
+}
+
+fn show_status(ui: &MainWindow, status: &BackupStatus, route: String) {
+    let view = build_view(status);
     let rows: Vec<SnapshotRow> = view
         .rows
         .into_iter()
-        .map(|r| SnapshotRow { title: r.title.into(), detail: r.detail.into(), ok: r.ok, images: r.images })
+        .map(|r| SnapshotRow {
+            name: r.name.into(),
+            title: r.title.into(),
+            age: r.age.into(),
+            size: r.size.into(),
+            parts: r.parts.into(),
+            badge: r.badge.into(),
+            tone: r.tone as i32,
+            check: r.check.into(),
+            protected: r.protected,
+            complete: r.complete,
+        })
         .collect();
-    ui.set_state_ok(view.ok);
-    ui.set_state_badge(SharedString::from(view.badge));
-    ui.set_action_kind(view.action);
-    ui.set_paused(view.paused);
-    ui.set_script_path(view.script.clone().into());
-    if !view.time.is_empty() {
-        ui.set_time_text(view.time.clone().into());
-    }
-    ui.set_schedule_note(SharedString::from(view.schedule_note));
-    ui.set_state_title(SharedString::from(view.title));
-    ui.set_state_detail(SharedString::from(view.detail));
-    ui.set_free_text(SharedString::from(view.free));
-    ui.set_schedule_text(SharedString::from(view.schedule));
-    ui.set_log_text(SharedString::from(view.log));
+    set_steps(ui, &diagnose(true, true, &Ok(route.clone())));
+    ui.set_route_text(route.into());
+    ui.set_offline_text("".into());
+    ui.set_action_kind(0);
+    ui.set_tone(view.tone as i32);
+    ui.set_state_badge(view.badge.into());
+    ui.set_state_title(view.title.into());
+    ui.set_state_detail(view.detail.into());
+    ui.set_running(view.running);
+    ui.set_progress(view.progress);
+    ui.set_progress_text(view.progress_text.into());
+    ui.set_next_text(view.next.into());
+    ui.set_next_in(view.next_in.into());
+    ui.set_storage_text(view.storage.into());
+    ui.set_storage_note(view.storage_note.into());
+    ui.set_storage_used(view.storage_used);
+    ui.set_paused(status.settings.paused);
+    ui.set_log_text(view.log.into());
     ui.set_snapshots(ModelRc::new(VecModel::from(rows)));
-    ui.set_busy(false);
+    // Lo que se esté editando en Horario no se pisa al actualizar.
+    let editing = ui.get_has_data() && ui.get_dirty();
+    let form = to_form(&status.settings);
+    ui.set_saved(form.clone());
+    if !editing {
+        ui.set_form(form);
+    }
+    ui.set_has_data(true);
+}
+
+/// Sin conexión: si ya había datos se conservan y se avisa; si no, se explica qué paso falla y qué hacer.
+fn show_failure(ui: &MainWindow, d: &Diagnosis) {
+    set_steps(ui, d);
+    ui.set_route_text("".into());
+    if ui.get_has_data() {
+        ui.set_offline_text(format!("{}. Se muestran los últimos datos leídos.", d.headline).into());
+        return;
+    }
+    ui.set_tone(1);
+    ui.set_state_badge("Requiere atención".into());
+    ui.set_state_title(d.headline.clone().into());
+    ui.set_state_detail(d.help.clone().into());
+    ui.set_action_kind(d.action);
+}
+
+fn toast(ui: &MainWindow, text: &str, error: bool) {
+    ui.set_toast_error(error);
+    ui.set_toast(text.into());
 }
 
 /// Crea la clave del dispositivo si no existe y devuelve su línea pública.
@@ -123,7 +185,6 @@ fn save_settings(dir: &Path, host: &str, tailscale: &str, port: &str, user: &str
         user: user.into(),
         key_path: dir.join(KEY_FILE),
         host_fingerprint: Some(fingerprint.into()),
-        backups_dir: "/mnt/d/HOLOS-RESPALDOS".into(),
     }
     .save(&dir.join(CONFIG_FILE))
 }
@@ -135,8 +196,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
     let config_path = config_dir.join(CONFIG_FILE);
     if let Ok(text) = std::fs::read_to_string(config_dir.join(CRASH_FILE)) {
         let _ = std::fs::remove_file(config_dir.join(CRASH_FILE));
-        ui.set_state_title("La app se cerró la última vez".into());
-        ui.set_state_detail(text.chars().take(600).collect::<String>().into());
+        toast(&ui, &format!("La app se cerró la última vez: {}", text.chars().take(300).collect::<String>()), true);
     }
 
     match ServerConfig::load(&config_path) {
@@ -150,7 +210,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         Err(_) => {
             ui.set_cfg_port("2222".into());
             ui.set_cfg_user("".into());
-            ui.set_tab(2);
+            ui.set_tab(3);
         }
     }
     if let Ok(text) = std::fs::read_to_string(config_dir.join(KEY_FILE)) {
@@ -163,24 +223,67 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("iniciar el runtime"),
     );
-    let refresh = {
+    // Todo pasa por aquí: una consulta, o una orden seguida de una consulta.
+    let request = {
         let weak = ui.as_weak();
         let runtime = runtime.clone();
         let path = config_path.clone();
         let key = config_dir.join(KEY_FILE);
-        move || {
-            let weak = weak.clone();
-            let path = path.clone();
-            let key = key.clone();
-            if let Some(ui) = weak.upgrade() {
-                ui.set_busy(true);
+        move |action: Option<Action>, done: &'static str| {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_control_busy() || (ui.get_busy() && action.is_none()) {
+                return;
             }
+            ui.set_busy(true);
+            ui.set_control_busy(action.is_some());
+            let (weak, path, key) = (weak.clone(), path.clone(), key.clone());
             runtime.spawn(async move {
-                let (view, route, ok) = fetch(&path, &key).await;
-                let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, view, route, ok));
+                let result = session(&path, action.as_ref()).await.map_err(|e| {
+                    let message = format!("{e:#}");
+                    let d = diagnose(ServerConfig::load(&path).is_ok(), key.exists(), &Err(message.clone()));
+                    (message, d)
+                });
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    // Una consulta que terminó mientras hay una orden en marcha: manda el resultado de la orden.
+                    if action.is_none() && ui.get_control_busy() {
+                        return;
+                    }
+                    ui.set_busy(false);
+                    ui.set_control_busy(false);
+                    match result {
+                        Ok((status, route)) => {
+                            // Tras cambiar el horario, el formulario vuelve a ser lo que tiene el servidor.
+                            if matches!(action, Some(Action::Configure(_) | Action::SetPaused(_))) {
+                                ui.set_form(ui.get_saved());
+                            }
+                            show_status(&ui, &status, route);
+                            if action.is_some() {
+                                toast(&ui, done, false);
+                            }
+                        }
+                        // Una orden rechazada no significa que se haya perdido la conexión.
+                        Err((message, _)) if action.is_some() => toast(&ui, &message, true),
+                        Err((_, d)) => show_failure(&ui, &d),
+                    }
+                });
             });
         }
     };
+    let refresh = {
+        let request = request.clone();
+        move || request(None, "")
+    };
+    // Mientras el servidor trabaja, el progreso se actualiza solo.
+    let poll = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let refresh = refresh.clone();
+        poll.start(slint::TimerMode::Repeated, POLL, move || {
+            if weak.upgrade().is_some_and(|ui| ui.get_running()) {
+                refresh();
+            }
+        });
+    }
     ui.on_refresh(refresh.clone());
 
     {
@@ -260,55 +363,90 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Acciones sobre los respaldos: cada una abre su sesión, ejecuta, y vuelve a leer el estado.
+    ui.on_describe_form(|form| describe(&from_form(&form)).into());
     {
-        let weak = ui.as_weak();
-        let runtime = runtime.clone();
-        let path = config_path.clone();
-        let refresh = refresh.clone();
-        let act = move |kind: u8| {
-            let Some(ui) = weak.upgrade() else { return };
-            let script = ui.get_script_path().to_string();
-            let paused = ui.get_paused();
-            let time = ui.get_time_text().to_string();
-            ui.set_control_busy(true);
-            ui.set_control_message("".into());
-            let (weak, path, refresh) = (weak.clone(), path.clone(), refresh.clone());
-            runtime.spawn(async move {
-                let result: anyhow::Result<&str> = async {
-                    let cfg = ServerConfig::load(&path)?;
-                    let ssh = Ssh::connect(&cfg).await?;
-                    let r = match kind {
-                        0 => control::run_now(&ssh, &script).await.map(|_| "Respaldo iniciado. Tarda unos 2 minutos; toca actualizar para ver el resultado."),
-                        1 => control::set_paused(&ssh, !paused).await.map(|_| if paused { "Respaldos reanudados." } else { "Respaldos pausados." }),
-                        _ => {
-                            let (h, m) = control::parse_time(&time)?;
-                            control::set_time(&ssh, h, m).await.map(|_| "Hora guardada.")
-                        }
-                    };
-                    let _ = ssh.close().await;
-                    r
-                }
-                .await;
-                let message = match result {
-                    Ok(text) => text.to_string(),
-                    Err(e) => format!("No se pudo: {e:#}"),
-                };
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    ui.set_control_busy(false);
-                    ui.set_control_message(message.into());
-                });
-                let _ = weak.upgrade_in_event_loop(move |_| refresh());
-            });
-        };
-        let a = act.clone();
-        ui.on_run_now(move || a(0));
-        let a = act.clone();
-        ui.on_toggle_pause(move || a(1));
-        ui.on_save_time(move || act(2));
+        let request = request.clone();
+        ui.on_run_now(move |images| request(Some(Action::Backup { images }), "Respaldo iniciado."));
     }
+    {
+        let request = request.clone();
+        ui.on_set_paused(move |p| {
+            request(Some(Action::SetPaused(p)), if p { "Respaldos en pausa." } else { "Respaldos reanudados." })
+        });
+    }
+    {
+        let request = request.clone();
+        ui.on_save_schedule(move |form| request(Some(Action::Configure(from_form(&form))), "Horario guardado."));
+    }
+    {
+        let request = request.clone();
+        ui.on_verify(move |name| request(Some(Action::Verify(name.into())), "Comprobando el archivo…"));
+    }
+    ui.on_delete_snapshot(move |name| request(Some(Action::Delete(name.into())), "Respaldo eliminado."));
 
     refresh();
+    ui.run()
+}
+
+/// Dibuja cada pantalla con datos de ejemplo y la entrega como RGBA (para revisar el diseño sin servidor).
+#[cfg(feature = "capturas")]
+pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), slint::PlatformError> {
+    use holos_server_core::status::{parse_status, SAMPLE};
+    fn show(ui: &MainWindow, changes: &[(&str, &str)]) {
+        let text = changes.iter().fold(SAMPLE.to_string(), |t, (a, b)| t.replace(a, b));
+        show_status(ui, &parse_status(&text).expect("ejemplo"), "Tailscale".into());
+    }
+    let ui = MainWindow::new()?;
+    ui.on_describe_form(|form| describe(&from_form(&form)).into());
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    let scenes: [(&str, fn(&MainWindow)); 12] = [
+        ("00-conectando", |ui| ui.set_busy(true)),
+        ("01-sin-conexion", |ui| {
+            ui.set_busy(false);
+            show_failure(ui, &diagnose(true, true, &Err("No se pudo conectar".into())));
+        }),
+        ("02-inicio", |ui| show(ui, &[])),
+        ("03-confirmar", |ui| ui.set_confirm_run(true)),
+        ("04-en-curso", |ui| {
+            ui.set_confirm_run(false);
+            show(ui, &[("EN_CURSO=no", "EN_CURSO=si\nPASO=3\nPASOS=6\nPASO_TEXTO=Stack y configuración\nINICIO=1798643990")]);
+        }),
+        ("05-fallo", |ui| {
+            show(ui, &[("RESULTADO=ok", "RESULTADO=error"), ("DETALLE=1518 MB en 395 s", "DETALLE=El pendrive no está disponible")]);
+        }),
+        ("06-pausado", |ui| show(ui, &[("PAUSADO=no", "PAUSADO=si")])),
+        ("07-historial", |ui| {
+            show(ui, &[]);
+            ui.set_tab(1);
+            ui.set_open_row("2026-12-20_0300".into());
+        }),
+        ("08-eliminar", |ui| ui.set_confirm_delete("2026-12-20_0300".into())),
+        ("09-horario", |ui| ui.set_tab(2)),
+        ("10-horario-cambiado", |ui| {
+            let mut form = ui.get_form();
+            form.weekly = false;
+            ui.set_form(form);
+            toast(ui, "Hay una operación en curso. Inténtalo cuando termine.", true);
+        }),
+        ("11-ajustes", |ui| {
+            ui.set_toast("".into());
+            ui.set_tab(3);
+        }),
+    ];
+    let (weak, step) = (ui.as_weak(), std::cell::Cell::new(0usize));
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(700), move || {
+        let ui = weak.unwrap();
+        let n = step.replace(step.get() + 1);
+        if let Some((name, _)) = n.checked_sub(1).and_then(|i| scenes.get(i)) {
+            let image = ui.window().take_snapshot().expect("captura");
+            save(name, image.width(), image.height(), image.as_bytes());
+        }
+        match scenes.get(n) {
+            Some((_, set)) => set(&ui),
+            None => slint::quit_event_loop().expect("salir"),
+        }
+    });
     ui.run()
 }
 

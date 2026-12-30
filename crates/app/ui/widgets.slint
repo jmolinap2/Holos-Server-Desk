@@ -1,0 +1,411 @@
+// Holos Server Desk. Tokens del sistema de diseño de VPS Desk (docs/DESIGN_SYSTEM.md): fondo oscuro neutro,
+// un acento verde azulado, colores semánticos solo para estados, retícula de 4 px.
+import { LineEdit } from "std-widgets.slint";
+
+export global T {
+    out property <color> canvas: #0B0E13;
+    out property <color> bar: #0E1219;
+    out property <color> card: #121826;
+    out property <color> inset: #0E131B;
+    out property <color> raised: #1B2536;
+    out property <color> border-subtle: #1E2735;
+    out property <color> border-strong: #2A3444;
+    out property <color> text-primary: #E8EDF5;
+    out property <color> text-secondary: #A3ADBB;
+    out property <color> text-tertiary: #8290A3;
+    out property <color> text-disabled: #56657A;
+    out property <color> accent: #0F766E;
+    out property <color> accent-text: #5EEAD4;
+    out property <color> success: #34D399;
+    out property <color> success-subtle: #102A24;
+    out property <color> warning: #FBBF24;
+    out property <color> warning-subtle: #2A2410;
+    out property <color> danger: #F87171;
+    out property <color> danger-subtle: #2A1416;
+    out property <color> info: #60A5FA;
+    out property <color> info-subtle: #10203A;
+    out property <length> title: 20px;
+    out property <length> headline: 18px;
+    out property <length> value: 16px;
+    out property <length> body: 14px;
+    out property <length> body-s: 13px;
+    out property <length> label: 12px;
+    out property <length> overline: 11px;
+    out property <length> r-m: 12px;
+    out property <length> r-l: 16px;
+    // 0 = bien, 1 = aviso, 2 = problema, 3 = información
+    public pure function tone(t: int) -> color {
+        return t == 0 ? success : (t == 1 ? warning : (t == 2 ? danger : info));
+    }
+    public pure function tone-fill(t: int) -> color {
+        return t == 0 ? success-subtle : (t == 1 ? warning-subtle : (t == 2 ? danger-subtle : info-subtle));
+    }
+}
+
+// Iconos: trazos de 24×24
+export global I {
+    out property <string> check: "M5 12.5 L9.5 17 L19 7.5";
+    out property <string> cross: "M6 6 L18 18 M18 6 L6 18";
+    out property <string> alert: "M12 6 L12 13 M12 17 L12 17.2";
+    out property <string> pause: "M9 6 L9 18 M15 6 L15 18";
+    out property <string> refresh: "M20 11 A8 8 0 1 0 17.7 16.7 M20 4 L20 11 L13 11";
+    out property <string> down: "M6 9 L12 15 L18 9";
+    out property <string> up: "M6 15 L12 9 L18 15";
+    out property <string> right: "M9 6 L15 12 L9 18";
+    out property <string> plus: "M12 6 L12 18 M6 12 L18 12";
+    out property <string> minus: "M6 12 L18 12";
+    out property <string> home: "M4 11 L12 4 L20 11 M6 9.5 L6 20 L18 20 L18 9.5";
+    out property <string> clock: "M12 3.5 A8.5 8.5 0 1 0 12 20.5 A8.5 8.5 0 1 0 12 3.5 M12 7.5 L12 12 L15 14";
+    out property <string> list: "M4 6 L20 6 M4 12 L20 12 M4 18 L20 18";
+    out property <string> sliders: "M4 7 L13 7 M17 7 L20 7 M4 17 L7 17 M11 17 L20 17 M15 5 A2 2 0 1 0 15 9 A2 2 0 1 0 15 5 M9 15 A2 2 0 1 0 9 19 A2 2 0 1 0 9 15";
+    out property <string> server: "M5.5 4 L18.5 4 Q20 4 20 5.5 L20 8.5 Q20 10 18.5 10 L5.5 10 Q4 10 4 8.5 L4 5.5 Q4 4 5.5 4 Z M5.5 13 L18.5 13 Q20 13 20 14.5 L20 17.5 Q20 19 18.5 19 L5.5 19 Q4 19 4 17.5 L4 14.5 Q4 13 5.5 13 Z";
+}
+
+export struct StepRow {
+    label: string,
+    state: int,
+    note: string,
+}
+
+export component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint: T.text-primary;
+    in property <length> size: 22px;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: d;
+    stroke: tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+}
+
+export component Line inherits Rectangle { height: 1px; background: T.border-subtle; }
+
+export component Card inherits Rectangle {
+    background: T.card;
+    border-radius: T.r-l;
+    border-width: 1px;
+    border-color: T.border-subtle;
+}
+
+export component Overline inherits Text {
+    color: T.text-tertiary;
+    font-size: T.overline;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+export component Note inherits Text {
+    color: T.text-secondary;
+    font-size: T.body-s;
+    wrap: word-wrap;
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <int> tone;
+    background: T.tone-fill(tone);
+    border-radius: 12px;
+    height: 24px;
+    width: label.preferred-width + 20px;
+    label := Text {
+        text: root.text;
+        color: T.tone(root.tone);
+        font-size: T.label;
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    height: 48px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: T.r-m;
+    background: !enabled ? T.border-strong : (touch.pressed ? #0C5F58 : T.accent);
+    Text {
+        text: root.text;
+        color: root.enabled ? #FFFFFF : T.text-disabled;
+        font-size: 15px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export component SecondaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    height: 48px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: T.r-m;
+    border-width: 1px;
+    border-color: danger && enabled ? T.danger.with-alpha(0.5) : T.border-strong;
+    background: touch.pressed ? T.raised : transparent;
+    Text {
+        text: root.text;
+        color: !root.enabled ? T.text-disabled : (root.danger ? T.danger : T.text-primary);
+        font-size: T.body;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+    in-out property <string> value;
+    spacing: 6px;
+    Text { text: root.label; color: T.text-secondary; font-size: T.label; font-weight: 500; }
+    LineEdit { text <=> root.value; placeholder-text: root.placeholder; input-type: root.input-type; height: 44px; min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; }
+    if root.hint != "": Text { text: root.hint; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+}
+
+export component Toggle inherits Rectangle {
+    in property <string> label;
+    in property <string> note;
+    in property <bool> checked;
+    callback toggled();
+    accessible-role: checkbox;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.toggled(); }
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: root.label; color: T.text-primary; font-size: T.body; font-weight: 500; wrap: word-wrap; }
+            Text { text: root.note; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 48px;
+                height: 28px;
+                border-radius: 14px;
+                background: root.checked ? T.accent : T.border-strong;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    y: 3px;
+                    x: root.checked ? 23px : 3px;
+                    background: #FFFFFF;
+                    animate x { duration: 120ms; }
+                }
+            }
+        }
+    }
+    TouchArea { clicked => { root.toggled(); } }
+}
+
+// Opciones excluyentes en fila (también los días de la semana)
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    in property <string> label;
+    callback picked(int);
+    height: 48px;
+    background: T.inset;
+    border-radius: T.r-m;
+    border-width: 1px;
+    border-color: T.border-subtle;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for option[i] in root.options: Rectangle {
+            accessible-role: button;
+            accessible-label: root.label + " " + option;
+            accessible-checkable: true;
+            accessible-checked: i == root.current;
+            accessible-action-default => { root.picked(i); }
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            border-radius: 9px;
+            background: i == root.current ? T.accent : (area.pressed ? T.raised : transparent);
+            Text {
+                width: 100%;
+                text: option;
+                color: i == root.current ? #FFFFFF : T.text-secondary;
+                font-size: T.body-s;
+                font-weight: i == root.current ? 600 : 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            area := TouchArea { clicked => { root.picked(i); } }
+        }
+    }
+}
+
+export component StepButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: area.pressed ? T.border-strong : T.raised;
+    Icon { d: root.icon; size: 18px; tint: root.enabled ? T.text-primary : T.text-disabled; }
+    area := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+// Hora o minutos, con flechas y en círculo
+export component TimePart inherits VerticalLayout {
+    in property <int> value;
+    in property <int> max;
+    in property <int> by: 1;
+    in property <string> label;
+    callback picked(int);
+    spacing: 4px;
+    StepButton { width: 80px; icon: I.up; label: "Subir " + root.label; clicked => { root.picked(root.value + root.by >= root.max ? 0 : root.value + root.by); } }
+    Text {
+        text: (root.value < 10 ? "0" : "") + root.value;
+        width: 80px;
+        height: 44px;
+        color: T.text-primary;
+        font-size: 32px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    StepButton { width: 80px; icon: I.down; label: "Bajar " + root.label; clicked => { root.picked(root.value == 0 ? root.max - root.by : Math.max(0, root.value - root.by)); } }
+}
+
+export component Counter inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> note;
+    in property <int> value;
+    in property <int> min;
+    in property <int> max;
+    callback picked(int);
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text { text: root.label; color: T.text-primary; font-size: T.body; font-weight: 500; wrap: word-wrap; }
+        Text { text: root.note; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+    }
+    StepButton { icon: I.minus; label: "Menos, " + root.label; enabled: root.value > root.min; clicked => { root.picked(root.value - 1); } }
+    Text { text: root.value; width: 32px; color: T.text-primary; font-size: T.headline; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    StepButton { icon: I.plus; label: "Más, " + root.label; enabled: root.value < root.max; clicked => { root.picked(root.value + 1); } }
+}
+
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <color> tint: T.accent-text;
+    height: 6px;
+    border-radius: 3px;
+    background: T.border-strong;
+    Rectangle {
+        x: 0px;
+        height: parent.height;
+        width: Math.max(6px, parent.width * Math.clamp(root.value, 0, 1));
+        border-radius: 3px;
+        background: root.tint;
+        animate width { duration: 300ms; }
+    }
+}
+
+component StepItem inherits HorizontalLayout {
+    in property <StepRow> item;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: item.state == 1 ? T.success-subtle : (item.state == 2 ? T.danger-subtle : transparent);
+            border-width: item.state == 0 ? 2px : 0px;
+            border-color: T.border-strong;
+            if item.state != 0: Icon { d: item.state == 1 ? I.check : I.cross; tint: item.state == 1 ? T.success : T.danger; size: 14px; }
+        }
+    }
+    VerticalLayout {
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text { text: item.label; color: item.state == 0 ? T.text-tertiary : T.text-primary; font-size: T.body; font-weight: 500; wrap: word-wrap; }
+        if item.note != "": Text { text: item.note; color: item.state == 2 ? T.danger : T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+    }
+    Text {
+        text: item.state == 1 ? "Listo" : (item.state == 2 ? "Falta" : "Pendiente");
+        color: item.state == 1 ? T.success : (item.state == 2 ? T.danger : T.text-tertiary);
+        font-size: T.label;
+        font-weight: 600;
+    }
+}
+
+export component StepList inherits Card {
+    in property <[StepRow]> steps;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        for step[i] in root.steps: VerticalLayout {
+            if i > 0: Line { }
+            StepItem { item: step; }
+        }
+    }
+}
+
+export component NavTab inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> active;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    horizontal-stretch: 1;
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        HorizontalLayout { alignment: center; Icon { d: root.icon; tint: root.active ? T.accent-text : T.text-secondary; } }
+        Text {
+            text: root.text;
+            color: root.active ? T.accent-text : T.text-secondary;
+            font-size: T.label;
+            font-weight: root.active ? 600 : 500;
+            horizontal-alignment: center;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}

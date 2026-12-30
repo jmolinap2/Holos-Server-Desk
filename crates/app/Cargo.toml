@@ -12,6 +12,14 @@ crate-type = ["lib", "cdylib"]
 name = "holos-server-desk"
 path = "src/main.rs"
 
+[features]
+# Capturas con datos de ejemplo: cargo run -p holos_server_app --features capturas --example capturas -- <carpeta>
+capturas = []
+
+[[example]]
+name = "capturas"
+required-features = ["capturas"]
+
 [dependencies]
 holos_server_core = { path = "../core" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }

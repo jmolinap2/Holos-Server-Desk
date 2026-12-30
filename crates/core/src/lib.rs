@@ -1,9 +1,9 @@
-//! Núcleo de Holos Server Desk: conexión SSH al servidor y lectura del estado de los respaldos.
-//! Sin interfaz: lo usan la app de escritorio y la de Android.
+//! Núcleo de Holos Server Desk: conexión SSH al servidor, estado de los respaldos y órdenes sobre ellos.
+//! Sin interfaz: lo usan la app de escritorio y la de Android. Toda la lógica de respaldos (horario, retención,
+//! reintentos) vive en `holos-respaldo.sh`, en el servidor; aquí solo se le pregunta y se le ordena.
 
 pub mod config;
 pub mod control;
 pub mod keygen;
-pub mod snapshots;
 pub mod ssh;
 pub mod status;

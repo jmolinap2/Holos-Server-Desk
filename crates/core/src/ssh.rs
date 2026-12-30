@@ -7,6 +7,7 @@ use std::time::Duration;
 
 pub struct Output {
     pub stdout: String,
+    pub stderr: String,
     pub exit_code: Option<u32>,
 }
 
@@ -99,16 +100,21 @@ impl Ssh {
     pub async fn run(&self, command: &str) -> Result<Output> {
         let mut channel = self.handle.channel_open_session().await?;
         channel.exec(true, command).await?;
-        let mut out = Vec::new();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut exit_code = None;
         while let Some(msg) = channel.wait().await {
             match msg {
                 ChannelMsg::Data { data } => out.extend_from_slice(&data),
+                ChannelMsg::ExtendedData { data, .. } => err.extend_from_slice(&data),
                 ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
                 _ => {}
             }
         }
-        Ok(Output { stdout: String::from_utf8_lossy(&out).into_owned(), exit_code })
+        Ok(Output {
+            stdout: String::from_utf8_lossy(&out).into_owned(),
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+            exit_code,
+        })
     }
 
     /// Ejecuta como root con `sudo -n` (el usuario tiene sudo sin contraseña; nunca pide una).

@@ -1,247 +1,94 @@
-// Holos Server Desk. Tokens del sistema de diseño de VPS Desk (docs/DESIGN_SYSTEM.md): fondo oscuro neutro,
-// un acento verde azulado, colores semánticos solo para estados, escala de 8 tamaños, retícula de 4 px.
-import { ScrollView, LineEdit, TextEdit, Spinner } from "std-widgets.slint";
-
-export global T {
-    out property <color> canvas: #0B0E13;
-    out property <color> bar: #0E1219;
-    out property <color> card: #121826;
-    out property <color> inset: #0E131B;
-    out property <color> raised: #161E2C;
-    out property <color> border-subtle: #1E2735;
-    out property <color> border-strong: #2A3444;
-    out property <color> text-primary: #E8EDF5;
-    out property <color> text-secondary: #9AA4B2;
-    out property <color> text-tertiary: #8290A3;
-    out property <color> text-disabled: #56657A;
-    out property <color> accent: #0F766E;
-    out property <color> accent-text: #5EEAD4;
-    out property <color> success: #34D399;
-    out property <color> success-subtle: #102A24;
-    out property <color> warning: #FBBF24;
-    out property <color> warning-subtle: #2A2410;
-    out property <color> danger: #F87171;
-    out property <color> danger-subtle: #2A1416;
-    out property <color> info: #60A5FA;
-    out property <color> info-subtle: #10203A;
-    out property <length> title: 20px;
-    out property <length> headline: 18px;
-    out property <length> body: 14px;
-    out property <length> body-s: 13px;
-    out property <length> label: 12px;
-    out property <length> overline: 11px;
-    out property <length> r-m: 12px;
-    out property <length> r-l: 16px;
-}
+import { ScrollView, TextEdit, Spinner } from "std-widgets.slint";
+import { T, I, StepRow, Icon, Line, Card, Overline, Note, Pill, PrimaryButton, SecondaryButton, Field, Toggle, Segmented, TimePart, Counter, Bar, StepList, NavTab } from "widgets.slint";
 
 export struct SnapshotRow {
+    name: string,
     title: string,
-    detail: string,
-    ok: bool,
-    images: bool,
+    age: string,
+    size: string,
+    parts: string,
+    badge: string,
+    tone: int,
+    check: string,
+    protected: bool,
+    complete: bool,
 }
 
-export struct StepRow {
-    label: string,
-    state: int,
-    note: string,
+// Lo que se edita en Horario. images: 0 = una vez por semana, 1 = siempre, 2 = nunca
+export struct ScheduleForm {
+    automatic: bool,
+    weekly: bool,
+    day: int,
+    hour: int,
+    minute: int,
+    images: int,
+    keep-days: int,
+    keep-weeks: int,
 }
 
-// ───────── Iconos (trazos de 24×24, como los SVG del mockup) ─────────
-component Icon inherits Path {
-    in property <string> d;
-    in property <color> tint: T.text-primary;
-    in property <length> size: 22px;
-    width: size;
-    height: size;
-    viewbox-width: 24;
-    viewbox-height: 24;
-    commands: d;
-    stroke: tint;
-    stroke-width: 1.8px;
-    stroke-line-cap: round;
-    stroke-line-join: round;
-    fill: transparent;
-}
-
-component Card inherits Rectangle {
-    background: T.card;
-    border-radius: T.r-l;
-    border-width: 1px;
-    border-color: T.border-subtle;
-}
-
-component Overline inherits Text {
-    color: T.text-tertiary;
-    font-size: T.overline;
-    font-weight: 600;
-    letter-spacing: 0.5px;
-}
-
-component Pill inherits Rectangle {
-    in property <string> text;
-    in property <color> tone: T.success;
-    in property <color> fill: T.success-subtle;
-    background: fill;
-    border-radius: 999px;
-    height: 24px;
-    width: label.preferred-width + 20px;
-    label := Text {
-        text: root.text;
-        color: root.tone;
-        font-size: T.label;
-        font-weight: 500;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
-}
-
-component PrimaryButton inherits Rectangle {
-    in property <string> text;
-    in property <string> icon;
-    in property <bool> enabled: true;
-    callback clicked();
-    height: 48px;
-    border-radius: T.r-m;
-    background: !enabled ? T.border-strong : (touch.pressed ? #0C5F58 : T.accent);
-    HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-        if root.icon != "": Icon { d: root.icon; tint: #FFFFFF; size: 18px; y: (parent.height - 18px) / 2; }
-        Text {
-            text: root.text;
-            color: root.enabled ? #FFFFFF : T.text-disabled;
-            font-size: 15px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
-}
-
-component SecondaryButton inherits Rectangle {
-    in property <string> text;
-    callback clicked();
-    height: 44px;
-    border-radius: T.r-m;
-    border-width: 1px;
-    border-color: T.border-strong;
-    background: touch.pressed ? T.raised : transparent;
-    Text {
-        text: root.text;
-        color: T.text-primary;
-        font-size: T.body;
-        font-weight: 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    touch := TouchArea { clicked => { root.clicked(); } }
-}
-
-component Field inherits VerticalLayout {
-    in property <string> label;
-    in property <string> hint;
-    in property <string> placeholder;
-    in property <InputType> input-type: InputType.text;
-    in-out property <string> value;
-    spacing: 6px;
-    Text { text: root.label; color: T.text-secondary; font-size: T.label; font-weight: 500; }
-    LineEdit { text <=> root.value; placeholder-text: root.placeholder; input-type: root.input-type; height: 44px; }
-    if root.hint != "": Text { text: root.hint; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
-}
-
-component Metric inherits Card {
-    in property <string> caption;
-    in property <string> value;
-    in property <string> note;
+// Página con desplazamiento; en ventanas anchas el contenido queda centrado
+component Page inherits ScrollView {
+    in property <length> side;
+    in property <length> gap: 12px;
     VerticalLayout {
-        padding: 16px;
-        padding-top: 14px;
-        padding-bottom: 14px;
-        spacing: 2px;
-        Overline { text: root.caption; }
-        Text { text: root.value; color: T.text-primary; font-size: 22px; font-weight: 600; overflow: elide; }
-        Text { text: root.note; color: T.text-tertiary; font-size: T.label; overflow: elide; }
+        padding-top: 16px;
+        padding-bottom: 24px;
+        padding-left: root.side;
+        padding-right: root.side;
+        spacing: root.gap;
+        alignment: start;
+        @children
     }
-}
-
-component StepItem inherits HorizontalLayout {
-    in property <StepRow> item;
-    padding-top: 12px;
-    padding-bottom: 12px;
-    spacing: 12px;
-    Rectangle {
-        width: 22px; height: 22px; y: 0px;
-        border-radius: 11px;
-        background: item.state == 1 ? T.success-subtle : (item.state == 2 ? T.danger-subtle : transparent);
-        border-width: item.state == 0 ? 2px : 0px;
-        border-color: T.border-strong;
-        if item.state == 1: Icon { d: "M5 12.5 L9.5 17 L19 7.5"; tint: T.success; size: 14px; x: 4px; y: 4px; }
-        if item.state == 2: Icon { d: "M6 6 L18 18 M18 6 L6 18"; tint: T.danger; size: 12px; x: 5px; y: 5px; }
-    }
-    VerticalLayout {
-        spacing: 2px;
-        Text { text: item.label; color: item.state == 0 ? T.text-tertiary : T.text-primary; font-size: T.body; font-weight: 500; wrap: word-wrap; }
-        if item.note != "": Text { text: item.note; color: item.state == 2 ? T.danger : T.text-tertiary; font-size: T.label; wrap: word-wrap; }
-    }
-    Text {
-        text: item.state == 1 ? "Listo" : (item.state == 2 ? "Falta" : "Pendiente");
-        color: item.state == 1 ? T.success : (item.state == 2 ? T.danger : T.text-tertiary);
-        font-size: T.label; font-weight: 600; vertical-alignment: top;
-    }
-}
-
-component NavTab inherits Rectangle {
-    in property <string> text;
-    in property <string> icon;
-    in property <bool> active;
-    callback clicked();
-    VerticalLayout {
-        alignment: center;
-        spacing: 3px;
-        HorizontalLayout { alignment: center; Icon { d: root.icon; tint: root.active ? T.accent-text : T.text-secondary; } }
-        Text {
-            text: root.text;
-            color: root.active ? T.accent-text : T.text-secondary;
-            font-size: T.label;
-            font-weight: root.active ? 600 : 500;
-            horizontal-alignment: center;
-        }
-    }
-    TouchArea { clicked => { root.clicked(); } }
 }
 
 export component MainWindow inherits Window {
     title: "Holos Server Desk";
     background: T.canvas;
     default-font-size: 14px;
-    min-width: 360px;
-    min-height: 600px;
+    min-width: 340px;
+    min-height: 560px;
     preferred-width: 420px;
-    preferred-height: 820px;
+    preferred-height: 860px;
 
     // Márgenes de las barras del sistema (Android dibuja por debajo de ellas)
     in property <length> inset-top: 0px;
     in property <length> inset-bottom: 0px;
+    property <length> side: Math.max(16px, (root.width - 600px) / 2);
 
-    // 0 = Respaldos, 1 = Conexión, 2 = Ajustes
+    // 0 = Inicio, 1 = Historial, 2 = Horario, 3 = Ajustes
     in-out property <int> tab: 0;
     in property <bool> busy: false;
     in property <bool> has-data: false;
-    in property <bool> state-ok: false;
+    in property <string> route-text: "";
+    in property <string> offline-text: "";
+
+    // Estado
+    in property <int> tone: 3;
     in property <string> state-badge: "Consultando";
     in property <string> state-title: "Consultando el servidor…";
     in property <string> state-detail: "";
     // 0 = ninguna, 1 = copiar clave, 2 = abrir ajustes
     in property <int> action-kind: 0;
-    in property <string> free-text: "—";
-    in property <string> schedule-text: "—";
-    in property <string> schedule-note: "";
-    in property <string> count-text: "—";
-    in property <string> route-text: "";
+    in property <bool> running: false;
+    in property <float> progress: 0;
+    in property <string> progress-text;
+    in property <string> next-text;
+    in property <string> next-in;
+    in property <string> storage-text;
+    in property <string> storage-note;
+    in property <float> storage-used: 0;
+    in property <bool> paused: false;
     in property <[SnapshotRow]> snapshots: [];
     in property <[StepRow]> steps: [];
     in property <string> log-text: "";
+
+    // Horario: `saved` es lo que tiene el servidor; `form`, lo que se está editando
+    in property <ScheduleForm> saved;
+    in-out property <ScheduleForm> form;
+    out property <bool> dirty: root.form != root.saved;
+    pure callback describe-form(ScheduleForm) -> string;
+
+    // Conexión
     in-out property <string> cfg-tailscale;
     in-out property <string> cfg-host;
     in-out property <string> cfg-port;
@@ -251,15 +98,22 @@ export component MainWindow inherits Window {
     in property <string> settings-message;
     in property <string> key-message;
     in property <string> app-version;
-    in property <bool> paused: false;
-    in property <string> script-path;
+
+    // Órdenes
     in property <bool> control-busy: false;
-    in property <string> control-message;
-    in-out property <string> time-text: "03:00";
+    in-out property <string> toast;
+    in property <bool> toast-error: false;
     in-out property <bool> confirm-run: false;
-    callback run-now();
-    callback toggle-pause();
-    callback save-time();
+    in-out property <bool> run-images: false;
+    in-out property <string> open-row: "";
+    in-out property <string> confirm-delete: "";
+    in-out property <bool> show-log: false;
+    callback run-now(bool);
+    callback set-paused(bool);
+    callback save-schedule(ScheduleForm);
+    callback verify(string);
+    callback delete-snapshot(string);
+
     in property <bool> update-visible: false;
     in property <string> update-text;
     in property <bool> update-busy: false;
@@ -270,336 +124,477 @@ export component MainWindow inherits Window {
     callback share-key();
     callback save-settings();
 
+    property <bool> can-act: root.has-data && !root.control-busy && !root.running && root.offline-text == "";
+    property <bool> loading: root.busy && !root.has-data;
+
+    Timer { interval: 6s; running: root.toast != ""; triggered => { root.toast = ""; } }
+
     VerticalLayout {
         // ───────── Barra superior ─────────
         Rectangle {
             height: 64px + root.inset-top;
             background: T.bar;
             HorizontalLayout {
+                x: 0px;
+                width: parent.width;
                 padding-top: root.inset-top;
-                padding-left: 16px;
-                padding-right: 12px;
+                padding-left: root.side;
+                padding-right: root.side;
                 spacing: 12px;
-                Rectangle {
-                    width: 40px; height: 40px; y: 12px;
-                    border-radius: 12px;
-                    background: T.accent;
-                    Icon { d: "M5.5 4 L18.5 4 Q20 4 20 5.5 L20 8.5 Q20 10 18.5 10 L5.5 10 Q4 10 4 8.5 L4 5.5 Q4 4 5.5 4 Z M5.5 13 L18.5 13 Q20 13 20 14.5 L20 17.5 Q20 19 18.5 19 L5.5 19 Q4 19 4 17.5 L4 14.5 Q4 13 5.5 13 Z"; tint: #FFFFFF; size: 22px; x: 9px; y: 9px; }
-                }
                 VerticalLayout {
                     alignment: center;
                     spacing: 2px;
+                    horizontal-stretch: 1;
                     Text {
-                        text: root.tab == 2 ? "Ajustes" : (root.tab == 1 ? "Conexión" : "Holos Server");
-                        color: T.text-primary; font-size: T.headline; font-weight: 600;
+                        text: root.tab == 3 ? "Ajustes" : (root.tab == 2 ? "Horario" : (root.tab == 1 ? "Historial" : "Respaldos de Holos"));
+                        color: T.text-primary;
+                        font-size: T.title;
+                        font-weight: 600;
                     }
                     HorizontalLayout {
                         spacing: 6px;
-                        Rectangle {
-                            width: 7px; height: 7px; y: 5px; border-radius: 4px;
-                            background: root.route-text != "" ? T.success : (root.busy ? T.text-tertiary : T.warning);
+                        alignment: start;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 3.5px;
+                                background: root.route-text != "" ? T.success : (root.busy ? T.text-tertiary : T.warning);
+                            }
                         }
                         Text {
                             text: root.route-text != "" ? "Conectado por " + root.route-text : (root.busy ? "Conectando…" : "Sin conexión");
-                            color: root.route-text != "" ? T.success : (root.busy ? T.text-tertiary : T.warning);
-                            font-size: T.label; font-weight: 500;
+                            color: T.text-secondary;
+                            font-size: T.label;
                         }
                     }
                 }
-                Rectangle {
-                    width: 44px; height: 44px; y: 10px;
-                    border-radius: T.r-m;
-                    border-width: 1px;
-                    border-color: T.border-strong;
-                    background: refresh-touch.pressed ? T.raised : transparent;
-                    if root.busy: Spinner { width: 24px; height: 24px; x: 10px; y: 10px; indeterminate: true; }
-                    if !root.busy: Icon { d: "M20 11 A8 8 0 1 0 17.7 16.7 M20 4 L20 11 L13 11"; size: 20px; x: 11px; y: 11px; }
-                    refresh-touch := TouchArea { enabled: !root.busy; clicked => { root.refresh(); } }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        accessible-role: button;
+                        accessible-label: "Actualizar";
+                        accessible-action-default => { root.refresh(); }
+                        width: 44px;
+                        height: 44px;
+                        border-radius: T.r-m;
+                        border-width: 1px;
+                        border-color: T.border-strong;
+                        background: refresh-touch.pressed ? T.raised : transparent;
+                        if root.busy: Spinner { width: 22px; height: 22px; indeterminate: true; }
+                        if !root.busy: Icon { d: I.refresh; size: 20px; }
+                        refresh-touch := TouchArea { enabled: !root.busy; clicked => { root.refresh(); } }
+                    }
                 }
             }
-            Rectangle { y: parent.height - 1px; height: 1px; background: T.border-subtle; }
+            Line { y: parent.height - 1px; }
         }
 
         // ───────── Contenido ─────────
         Rectangle {
             vertical-stretch: 1;
 
-            // Pestaña 0: Respaldos
-            if root.tab == 0: ScrollView {
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 12px;
-                    alignment: start;
+            // ── Inicio ──
+            if root.tab == 0: Page {
+                side: root.side;
 
-                    if root.update-visible: Rectangle {
-                        background: T.info-subtle;
-                        border-radius: T.r-l;
-                        border-width: 1px;
-                        border-color: T.info.with-alpha(0.4);
-                        HorizontalLayout {
-                            padding: 10px; padding-left: 12px; spacing: 12px;
-                            VerticalLayout {
-                                alignment: center; spacing: 2px;
-                                Text { text: "Actualización disponible"; color: T.info; font-size: T.label; font-weight: 600; }
-                                Text { text: root.update-text; color: T.text-primary; font-size: T.body-s; wrap: word-wrap; }
-                            }
+                if root.update-visible: Card {
+                    background: T.info-subtle;
+                    border-color: T.info.with-alpha(0.4);
+                    HorizontalLayout {
+                        padding: 12px;
+                        padding-left: 16px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text { text: "Actualización disponible"; color: T.info; font-size: T.label; font-weight: 600; }
+                            Text { text: root.update-text; color: T.text-primary; font-size: T.body-s; wrap: word-wrap; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
                             PrimaryButton {
-                                width: 104px; height: 40px;
+                                width: 108px;
+                                height: 44px;
                                 text: root.update-busy ? "Espera…" : "Actualizar";
                                 enabled: !root.update-busy;
                                 clicked => { root.install-update(); }
                             }
                         }
                     }
+                }
 
-                    // Resumen: qué pasa y qué hacer
-                    Card {
+                if root.offline-text != "": Card {
+                    background: T.warning-subtle;
+                    border-color: T.warning.with-alpha(0.4);
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-left: 16px;
+                        Note { text: root.offline-text; color: T.warning; }
+                    }
+                }
+
+                // Qué pasa y qué hacer
+                Card {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            spacing: 16px;
+                            VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    width: 52px;
+                                    height: 52px;
+                                    border-radius: 26px;
+                                    background: root.running || root.loading ? T.info-subtle : T.tone-fill(root.tone);
+                                    if root.running || root.loading: Spinner { width: 28px; height: 28px; indeterminate: true; }
+                                    if !root.running && !root.loading: Icon {
+                                        d: root.tone == 0 ? I.check : (root.paused && root.tone == 1 ? I.pause : I.alert);
+                                        tint: T.tone(root.tone);
+                                        size: 28px;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 4px;
+                                horizontal-stretch: 1;
+                                Text { text: root.running ? "En curso" : root.state-badge; color: root.running ? T.info : T.tone(root.tone); font-size: T.label; font-weight: 600; }
+                                Text { text: root.running ? "Trabajando en el servidor" : root.state-title; color: T.text-primary; font-size: T.title; font-weight: 600; wrap: word-wrap; }
+                                if root.running || root.state-detail != "": Note { text: root.running ? root.progress-text : root.state-detail; }
+                            }
+                        }
+                        if root.running: Bar { value: root.progress; tint: T.info; }
+                        if root.running: Text { text: "Puedes cerrar la app: el servidor sigue solo."; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+
+                        if root.action-kind == 1 && !root.busy: PrimaryButton {
+                            text: "Copiar clave de este dispositivo";
+                            clicked => { root.copy-key(); }
+                        }
+                        if root.action-kind == 1 && !root.busy: SecondaryButton {
+                            text: "Enviarla por Telegram, WhatsApp…";
+                            clicked => { root.share-key(); }
+                        }
+                        if root.key-message != "" && root.action-kind == 1: Note { text: root.key-message; color: T.accent-text; }
+                        if root.action-kind == 2 && !root.busy: PrimaryButton {
+                            text: "Abrir ajustes de conexión";
+                            clicked => { root.tab = 3; }
+                        }
+
+                        if root.has-data && !root.running && !root.confirm-run: PrimaryButton {
+                            text: "Respaldar ahora";
+                            enabled: root.can-act;
+                            clicked => { root.confirm-run = true; }
+                        }
+                        if root.has-data && root.paused && !root.running && !root.confirm-run: SecondaryButton {
+                            text: "Reanudar los automáticos";
+                            enabled: root.can-act;
+                            clicked => { root.set-paused(false); }
+                        }
+                        if root.confirm-run && !root.running: Line { }
+                        if root.confirm-run && !root.running: Toggle {
+                            label: "Incluir imágenes de Docker";
+                            note: root.run-images ? "Más completo: tarda varios minutos y ocupa más." : "Solo datos y configuración: unos 2 minutos.";
+                            checked: root.run-images;
+                            toggled => { root.run-images = !root.run-images; }
+                        }
+                        if root.confirm-run && !root.running: HorizontalLayout {
+                            spacing: 12px;
+                            SecondaryButton { text: "Cancelar"; clicked => { root.confirm-run = false; } }
+                            PrimaryButton {
+                                text: "Empezar";
+                                enabled: root.can-act;
+                                clicked => { root.confirm-run = false; root.run-now(root.run-images); }
+                            }
+                        }
+                    }
+                }
+
+                if !root.has-data && !root.busy && root.steps.length > 0: Overline { text: "CONEXIÓN, PASO A PASO"; }
+                if !root.has-data && !root.busy && root.steps.length > 0: StepList { steps: root.steps; }
+
+                if root.has-data: Card {
+                    accessible-role: button;
+                    accessible-label: "Próximo respaldo: " + root.next-text;
+                    accessible-action-default => { root.tab = 2; }
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 14px;
+                        VerticalLayout { alignment: start; Icon { d: I.clock; tint: T.text-secondary; } }
+                        VerticalLayout {
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text { text: "Próximo respaldo"; color: T.text-tertiary; font-size: T.label; }
+                            Text { text: root.next-text; color: T.text-primary; font-size: T.value; font-weight: 600; wrap: word-wrap; }
+                            Note { text: root.next-in; }
+                        }
+                        VerticalLayout { alignment: center; Icon { d: I.right; tint: T.text-tertiary; size: 18px; } }
+                    }
+                    TouchArea { clicked => { root.tab = 2; } }
+                }
+
+                if root.has-data: Card {
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 14px;
+                        VerticalLayout { alignment: start; Icon { d: I.server; tint: T.text-secondary; } }
+                        VerticalLayout {
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text { text: "Espacio en el pendrive"; color: T.text-tertiary; font-size: T.label; }
+                            Text { text: root.storage-text; color: T.text-primary; font-size: T.value; font-weight: 600; }
+                            Note { text: root.storage-note; }
+                            Rectangle { height: 6px; }
+                            Bar { value: root.storage-used; tint: root.storage-used > 0.9 ? T.danger : (root.storage-used > 0.75 ? T.warning : T.accent-text); }
+                        }
+                    }
+                }
+            }
+
+            // ── Historial ──
+            if root.tab == 1: Page {
+                side: root.side;
+                gap: 8px;
+
+                if root.snapshots.length == 0: Card {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 6px;
+                        Text { text: root.has-data ? "Todavía no hay respaldos" : "Sin datos del servidor"; color: T.text-primary; font-size: T.headline; font-weight: 600; horizontal-alignment: center; }
+                        Note { text: root.has-data ? "Haz el primero desde Inicio." : "Comprueba la conexión y toca actualizar."; horizontal-alignment: center; }
+                    }
+                }
+
+                for row in root.snapshots: card := Card {
+                    property <bool> open: root.open-row == row.name;
+                    property <bool> asking: root.confirm-delete == row.name;
+                    border-color: open ? T.border-strong : T.border-subtle;
+                    VerticalLayout {
+                        Rectangle {
+                            accessible-role: button;
+                            accessible-label: row.title + ", " + row.badge;
+                            accessible-action-default => { root.confirm-delete = ""; root.open-row = card.open ? "" : row.name; }
+                            HorizontalLayout {
+                                padding: 14px;
+                                padding-left: 16px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 3px;
+                                    horizontal-stretch: 1;
+                                    Text { text: row.title; color: T.text-primary; font-size: T.body; font-weight: 600; overflow: elide; }
+                                    Text { text: row.age + " · " + row.size; color: T.text-tertiary; font-size: T.label; overflow: elide; }
+                                }
+                                VerticalLayout { alignment: center; Pill { text: row.badge; tone: row.tone; } }
+                                VerticalLayout { alignment: center; Icon { d: card.open ? I.up : I.down; tint: T.text-tertiary; size: 18px; } }
+                            }
+                            TouchArea { clicked => { root.confirm-delete = ""; root.open-row = card.open ? "" : row.name; } }
+                        }
+                        if card.open: VerticalLayout {
+                            padding: 16px;
+                            padding-top: 0px;
+                            spacing: 12px;
+                            Line { }
+                            Note { text: row.parts; }
+                            Note { text: row.check; color: row.tone == 2 ? T.danger : T.text-secondary; }
+                            if card.asking: Note { text: "Se borrará del pendrive para siempre. ¿Eliminarlo?"; color: T.danger; }
+                            if card.asking: HorizontalLayout {
+                                spacing: 12px;
+                                SecondaryButton { text: "Cancelar"; clicked => { root.confirm-delete = ""; } }
+                                SecondaryButton { text: "Sí, eliminar"; danger: true; enabled: root.can-act; clicked => { root.confirm-delete = ""; root.delete-snapshot(row.name); } }
+                            }
+                            if !card.asking: HorizontalLayout {
+                                spacing: 12px;
+                                SecondaryButton { text: "Comprobar"; enabled: root.can-act && row.complete; clicked => { root.verify(row.name); } }
+                                SecondaryButton { text: "Eliminar"; danger: true; enabled: root.can-act && !row.protected; clicked => { root.confirm-delete = row.name; } }
+                            }
+                            if row.protected: Text { text: "Es el último completo: no se puede eliminar."; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+                        }
+                    }
+                }
+
+                if root.log-text != "": SecondaryButton {
+                    text: root.show-log ? "Ocultar el registro del servidor" : "Ver el registro del servidor";
+                    clicked => { root.show-log = !root.show-log; }
+                }
+                if root.show-log && root.log-text != "": Card {
+                    background: T.inset;
+                    VerticalLayout {
+                        padding: 14px;
+                        Text { text: root.log-text; color: T.text-secondary; font-size: T.label; wrap: word-wrap; }
+                    }
+                }
+            }
+
+            // ── Horario ──
+            if root.tab == 2: VerticalLayout {
+                Page {
+                    vertical-stretch: 1;
+                    side: root.side;
+
+                    if !root.has-data: Card {
+                        VerticalLayout {
+                            padding: 24px;
+                            Note { text: "Conéctate al servidor para ver y cambiar el horario."; horizontal-alignment: center; }
+                        }
+                    }
+
+                    if root.has-data: Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+                            Toggle {
+                                label: "Respaldos automáticos";
+                                note: root.form.automatic ? "Activados" : "En pausa";
+                                checked: root.form.automatic;
+                                toggled => { root.form.automatic = !root.form.automatic; }
+                            }
+                            if root.form.automatic: Segmented {
+                                options: ["Cada día", "Cada semana"];
+                                current: root.form.weekly ? 1 : 0;
+                                picked(i) => { root.form.weekly = i == 1; }
+                            }
+                            if root.form.automatic && root.form.weekly: Segmented {
+                                label: "Día";
+                                options: ["L", "M", "X", "J", "V", "S", "D"];
+                                current: root.form.day - 1;
+                                picked(i) => { root.form.day = i + 1; }
+                            }
+                            if root.form.automatic: HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                TimePart { label: "hora"; value: root.form.hour; max: 24; picked(v) => { root.form.hour = v; } }
+                                Text { text: ":"; color: T.text-secondary; font-size: 28px; vertical-alignment: center; }
+                                TimePart { label: "minutos"; value: root.form.minute; max: 60; by: 5; picked(v) => { root.form.minute = v; } }
+                            }
+                        }
+                    }
+
+                    if root.has-data: Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Text { text: "Imágenes de Docker"; color: T.text-primary; font-size: T.body; font-weight: 500; }
+                            Segmented {
+                                options: ["Semanal", "Siempre", "Nunca"];
+                                current: root.form.images;
+                                picked(i) => { root.form.images = i; }
+                            }
+                            Text {
+                                text: root.form.images == 0 ? "Se incluyen una vez por semana." : (root.form.images == 1 ? "Se incluyen en todos. Ocupa bastante más." : "No se incluyen: al restaurar habrá que descargarlas.");
+                                color: T.text-tertiary;
+                                font-size: T.label;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.has-data: Card {
                         VerticalLayout {
                             padding: 16px;
                             spacing: 14px;
-                            HorizontalLayout {
-                                spacing: 14px;
-                                Rectangle {
-                                    width: 48px; height: 48px;
-                                    border-radius: 24px;
-                                    background: root.busy ? T.inset : (root.state-ok ? T.success-subtle : T.warning-subtle);
-                                    if root.state-ok && !root.busy: Icon { d: "M5 12.5 L9.5 17 L19 7.5"; tint: T.success; size: 26px; x: 11px; y: 11px; }
-                                    if !root.state-ok && !root.busy: Icon { d: "M5 13 Q5 11 7 11 L17 11 Q19 11 19 13 L19 18 Q19 20 17 20 L7 20 Q5 20 5 18 Z M8 11 L8 8 A4 4 0 0 1 16 8 L16 11"; tint: T.warning; size: 26px; x: 11px; y: 11px; }
-                                    if root.busy: Spinner { width: 28px; height: 28px; x: 10px; y: 10px; indeterminate: true; }
-                                }
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    HorizontalLayout {
-                                        alignment: start;
-                                        Pill {
-                                            text: root.state-badge;
-                                            tone: root.busy ? T.text-secondary : (root.state-ok ? T.success : T.warning);
-                                            fill: root.busy ? T.inset : (root.state-ok ? T.success-subtle : T.warning-subtle);
-                                        }
-                                    }
-                                    Text { text: root.state-title; color: T.text-primary; font-size: T.headline; font-weight: 600; wrap: word-wrap; }
-                                    if root.state-detail != "": Text { text: root.state-detail; color: T.text-secondary; font-size: T.body-s; wrap: word-wrap; }
-                                }
-                            }
-                            if root.action-kind == 1 && !root.busy: PrimaryButton {
-                                text: "Copiar clave de este teléfono";
-                                icon: "M11 9 L18 9 Q20 9 20 11 L20 18 Q20 20 18 20 L11 20 Q9 20 9 18 L9 11 Q9 9 11 9 Z M5 15 L5 6 Q5 4 7 4 L16 4";
-                                clicked => { root.copy-key(); }
-                            }
-                            if root.action-kind == 1 && !root.busy: SecondaryButton {
-                                text: "Enviarla por Telegram, WhatsApp…";
-                                clicked => { root.share-key(); }
-                            }
-                            if root.key-message != "" && root.action-kind == 1: Text { text: root.key-message; color: T.accent-text; font-size: T.body-s; wrap: word-wrap; }
-                            if root.action-kind == 2 && !root.busy: PrimaryButton {
-                                text: "Abrir ajustes de conexión";
-                                clicked => { root.tab = 2; }
-                            }
+                            Counter { label: "Días"; note: "Se conservan todos los de esos días"; value: root.form.keep-days; min: 1; max: 60; picked(v) => { root.form.keep-days = v; } }
+                            Line { }
+                            Counter { label: "Semanas"; note: "Después, uno por semana"; value: root.form.keep-weeks; min: 0; max: 52; picked(v) => { root.form.keep-weeks = v; } }
                         }
                     }
-
-                    // Cuando algo falla, el detalle de los pasos va aquí mismo
-                    if !root.state-ok && !root.busy && root.steps.length > 0: Overline { text: "CONEXIÓN, PASO A PASO"; }
-                    if !root.state-ok && !root.busy && root.steps.length > 0: Card {
-                        VerticalLayout {
-                            padding-left: 16px; padding-right: 16px; padding-top: 4px; padding-bottom: 4px;
-                            for step[i] in root.steps: VerticalLayout {
-                                if i > 0: Rectangle { height: 1px; background: T.border-subtle; }
-                                StepItem { item: step; }
-                            }
-                        }
-                    }
-
-                    if root.has-data: Overline { text: "CONTROL"; }
-                    if root.has-data: Card {
-                        VerticalLayout {
-                            padding: 16px; spacing: 12px;
-                            if !root.confirm-run: PrimaryButton {
-                                text: "Respaldar ahora";
-                                enabled: !root.control-busy && root.script-path != "";
-                                clicked => { root.confirm-run = true; }
-                            }
-                            if root.confirm-run: Text {
-                                text: "Se creará un snapshot nuevo ahora (≈2 min). ¿Continuar?";
-                                color: T.text-secondary; font-size: T.body-s; wrap: word-wrap;
-                            }
-                            if root.confirm-run: HorizontalLayout {
-                                spacing: 12px;
-                                PrimaryButton { text: "Sí, respaldar"; clicked => { root.confirm-run = false; root.run-now(); } }
-                                SecondaryButton { text: "Cancelar"; clicked => { root.confirm-run = false; } }
-                            }
-                            SecondaryButton {
-                                text: root.paused ? "Reanudar respaldos automáticos" : "Pausar respaldos automáticos";
-                                clicked => { root.toggle-pause(); }
-                            }
-                            Rectangle { height: 1px; background: T.border-subtle; }
-                            Text { text: "Hora del respaldo diario"; color: T.text-secondary; font-size: T.label; font-weight: 500; }
-                            HorizontalLayout {
-                                spacing: 12px;
-                                LineEdit { text <=> root.time-text; placeholder-text: "03:00"; height: 44px; horizontal-stretch: 1; }
-                                SecondaryButton { text: "Guardar hora"; width: 140px; clicked => { root.save-time(); } }
-                            }
-                            if root.control-busy: Text { text: "Aplicando en el servidor…"; color: T.text-tertiary; font-size: T.body-s; }
-                            if root.control-message != "": Text { text: root.control-message; color: T.accent-text; font-size: T.body-s; wrap: word-wrap; }
-                        }
-                    }
-
-                    if root.has-data: HorizontalLayout {
+                    if root.has-data: Note { text: root.describe-form(root.form); }
+                }
+                if root.has-data && root.dirty: Rectangle {
+                    background: T.bar;
+                    height: 72px;
+                    HorizontalLayout {
+                        x: 0px;
+                        width: parent.width;
+                        padding: 12px;
+                        padding-left: root.side;
+                        padding-right: root.side;
                         spacing: 12px;
-                        Metric { caption: "ESPACIO LIBRE"; value: root.free-text; note: "Pendrive D:"; }
-                        Metric { caption: "PROGRAMACIÓN"; value: root.schedule-text; note: root.schedule-note; }
-                    }
-
-                    if root.has-data: Overline { text: "HISTORIAL · " + root.count-text + " VERIFICADOS"; }
-
-                    for row in root.snapshots: Card {
-                        HorizontalLayout {
-                            padding: 12px; padding-left: 16px; padding-right: 16px; spacing: 12px;
-                            Rectangle {
-                                width: 8px; height: 8px; y: (parent.height - 8px) / 2;
-                                border-radius: 4px;
-                                background: row.ok ? T.success : T.warning;
-                            }
-                            VerticalLayout {
-                                alignment: center; spacing: 2px;
-                                Text { text: row.title; color: T.text-primary; font-size: T.body; font-weight: 500; }
-                                Text { text: row.detail; color: T.text-tertiary; font-size: T.label; }
-                            }
-                            VerticalLayout {
-                                alignment: center; spacing: 4px;
-                                Pill {
-                                    text: row.ok ? "Verificado" : "Incompleto";
-                                    tone: row.ok ? T.success : T.warning;
-                                    fill: row.ok ? T.success-subtle : T.warning-subtle;
-                                }
-                                if row.images: Pill { text: "Imágenes"; tone: T.info; fill: T.info-subtle; }
-                            }
+                        SecondaryButton { text: "Descartar"; clicked => { root.form = root.saved; } }
+                        PrimaryButton {
+                            text: root.control-busy ? "Guardando…" : "Guardar";
+                            enabled: !root.control-busy && root.offline-text == "";
+                            clicked => { root.save-schedule(root.form); }
                         }
                     }
+                    Line { y: 0px; }
                 }
             }
 
-            // Pestaña 1: Conexión (pasos y clave del teléfono)
-            if root.tab == 1: ScrollView {
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 12px;
-                    alignment: start;
+            // ── Ajustes ──
+            if root.tab == 3: Page {
+                side: root.side;
 
-                    Overline { text: "CONEXIÓN, PASO A PASO"; }
-                    Card {
-                        VerticalLayout {
-                            padding-left: 16px; padding-right: 16px; padding-top: 4px; padding-bottom: 4px;
-                            if root.steps.length == 0: Text {
-                                text: root.busy ? "Consultando…" : "Toca actualizar para comprobar la conexión.";
-                                color: T.text-secondary; font-size: T.body-s; wrap: word-wrap;
-                            }
-                            for step[i] in root.steps: VerticalLayout {
-                                if i > 0: Rectangle { height: 1px; background: T.border-subtle; }
-                                StepItem { item: step; }
-                            }
+                Overline { text: "SERVIDOR"; }
+                Card {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 16px;
+                        Field {
+                            label: "Tailscale (recomendado)";
+                            placeholder: "100.x.x.x";
+                            hint: "Funciona en casa y fuera. Requiere Tailscale activo en este dispositivo.";
+                            value <=> root.cfg-tailscale;
                         }
-                    }
-
-                    Overline { text: "ESTE TELÉFONO"; }
-                    Card {
-                        VerticalLayout {
-                            padding: 16px; spacing: 12px;
-                            Text {
-                                text: "Clave propia de este teléfono. La privada nunca sale del dispositivo; la pública se agrega a ~/.ssh/authorized_keys del usuario en el servidor.";
-                                color: T.text-secondary; font-size: T.body-s; wrap: word-wrap;
-                            }
-                            if root.public-key != "": Rectangle {
-                                background: T.inset;
-                                border-radius: 10px;
-                                border-width: 1px;
-                                border-color: T.border-subtle;
-                                height: 96px;
-                                TextEdit { text: root.public-key; read-only: true; wrap: word-wrap; font-size: T.label; width: parent.width; height: parent.height; }
-                            }
-                            if root.public-key == "": PrimaryButton {
-                                text: "Generar clave del dispositivo";
-                                clicked => { root.generate-key(); }
-                            }
-                            if root.public-key != "": HorizontalLayout {
-                                spacing: 12px;
-                                PrimaryButton { text: "Copiar"; clicked => { root.copy-key(); } }
-                                SecondaryButton { text: "Enviar…"; clicked => { root.share-key(); } }
-                            }
-                            if root.key-message != "": Text { text: root.key-message; color: T.accent-text; font-size: T.body-s; wrap: word-wrap; }
+                        Field { label: "Wi-Fi de casa (opcional)"; placeholder: "192.168.x.x"; value <=> root.cfg-host; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Field { label: "Puerto"; placeholder: "2222"; input-type: InputType.number; value <=> root.cfg-port; width: 110px; }
+                            Field { label: "Usuario"; placeholder: "usuario"; value <=> root.cfg-user; }
                         }
+                        Field {
+                            label: "Huella del servidor";
+                            placeholder: "SHA256:…";
+                            hint: "Obligatoria. La app rechaza cualquier servidor con otra huella.";
+                            value <=> root.cfg-fingerprint;
+                        }
+                        if root.settings-message != "": Note { text: root.settings-message; color: T.danger; }
+                        PrimaryButton { text: "Guardar y conectar"; enabled: !root.busy; clicked => { root.save-settings(); } }
                     }
                 }
+
+                Overline { text: "CLAVE DE ESTE DISPOSITIVO"; }
+                Card {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        Note { text: "La privada nunca sale de aquí. La pública se agrega una vez a ~/.ssh/authorized_keys del usuario en el servidor."; }
+                        if root.public-key != "": TextEdit { text: root.public-key; read-only: true; wrap: word-wrap; font-size: T.label; height: 96px; }
+                        if root.public-key == "": PrimaryButton { text: "Generar clave"; clicked => { root.generate-key(); } }
+                        if root.public-key != "": HorizontalLayout {
+                            spacing: 12px;
+                            SecondaryButton { text: "Copiar"; clicked => { root.copy-key(); } }
+                            SecondaryButton { text: "Enviar…"; clicked => { root.share-key(); } }
+                        }
+                        if root.key-message != "": Note { text: root.key-message; color: T.accent-text; }
+                    }
+                }
+
+                if root.steps.length > 0: Overline { text: "DIAGNÓSTICO"; }
+                if root.steps.length > 0: StepList { steps: root.steps; }
+
+                Text { text: "Holos Server Desk " + root.app-version; color: T.text-tertiary; font-size: T.label; horizontal-alignment: center; }
             }
 
-            // Pestaña 2: Ajustes
-            if root.tab == 2: ScrollView {
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 16px;
-                    alignment: start;
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        Overline { text: "SERVIDOR"; }
-                        Card {
-                            VerticalLayout {
-                                padding: 16px; spacing: 16px;
-                                Field {
-                                    label: "Tailscale (recomendado)";
-                                    placeholder: "100.x.x.x";
-                                    hint: "Funciona en casa y fuera, con Wi-Fi o datos. Requiere Tailscale activo en el teléfono.";
-                                    value <=> root.cfg-tailscale;
-                                }
-                                Field { label: "Wi-Fi de casa (opcional)"; placeholder: "192.168.x.x"; value <=> root.cfg-host; }
-                                HorizontalLayout {
-                                    spacing: 12px;
-                                    Field { label: "Puerto"; placeholder: "2222"; input-type: InputType.number; value <=> root.cfg-port; width: 110px; }
-                                    Field { label: "Usuario"; placeholder: "usuario"; value <=> root.cfg-user; }
-                                }
-                            }
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        Overline { text: "SEGURIDAD"; }
-                        Card {
-                            VerticalLayout {
-                                padding: 16px;
-                                Field {
-                                    label: "Huella del servidor";
-                                    placeholder: "SHA256:…";
-                                    hint: "Obligatoria. La app rechaza cualquier servidor con otra huella.";
-                                    value <=> root.cfg-fingerprint;
-                                }
-                            }
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        Overline { text: "APLICACIÓN"; }
-                        Card {
-                            VerticalLayout {
-                                padding: 16px; spacing: 2px;
-                                Text { text: "Versión " + root.app-version; color: T.text-primary; font-size: T.body; font-weight: 500; }
-                                Text { text: "Se actualiza sola con cada cambio publicado."; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
-                            }
-                        }
-                    }
-
-                    if root.settings-message != "": Rectangle {
-                        background: T.danger-subtle;
-                        border-radius: 10px;
-                        HorizontalLayout {
-                            padding: 12px;
-                            Text { text: root.settings-message; color: T.danger; font-size: T.body-s; wrap: word-wrap; }
-                        }
-                    }
-
-                    PrimaryButton { text: "Guardar y conectar"; clicked => { root.save-settings(); } }
+            // Resultado de la última orden
+            if root.toast != "": Rectangle {
+                x: root.side;
+                width: parent.width - 2 * root.side;
+                height: message.preferred-height + 28px;
+                y: parent.height - self.height - (root.tab == 2 && root.has-data && root.dirty ? 84px : 12px);
+                border-radius: T.r-m;
+                background: root.toast-error ? T.danger-subtle : T.raised;
+                border-width: 1px;
+                border-color: root.toast-error ? T.danger.with-alpha(0.5) : T.border-strong;
+                message := Note {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    text: root.toast;
+                    color: root.toast-error ? T.danger : T.text-primary;
                 }
+                TouchArea { clicked => { root.toast = ""; } }
             }
         }
 
@@ -607,28 +602,18 @@ export component MainWindow inherits Window {
         Rectangle {
             height: 64px + root.inset-bottom;
             background: T.bar;
-            Rectangle { height: 1px; background: T.border-subtle; }
             HorizontalLayout {
+                x: 0px;
+                width: parent.width;
                 padding-bottom: root.inset-bottom;
-                NavTab {
-                    text: "Respaldos";
-                    icon: "M5.5 4 L18.5 4 Q20 4 20 5.5 L20 8.5 Q20 10 18.5 10 L5.5 10 Q4 10 4 8.5 L4 5.5 Q4 4 5.5 4 Z M5.5 13 L18.5 13 Q20 13 20 14.5 L20 17.5 Q20 19 18.5 19 L5.5 19 Q4 19 4 17.5 L4 14.5 Q4 13 5.5 13 Z";
-                    active: root.tab == 0;
-                    clicked => { root.tab = 0; }
-                }
-                NavTab {
-                    text: "Conexión";
-                    icon: "M2.5 9 A15 15 0 0 1 21.5 9 M5.5 12.5 A10.5 10.5 0 0 1 18.5 12.5 M8.8 16 A6 6 0 0 1 15.2 16 M12 19.2 L12 19.3";
-                    active: root.tab == 1;
-                    clicked => { root.tab = 1; }
-                }
-                NavTab {
-                    text: "Ajustes";
-                    icon: "M4 7 L13 7 M17 7 L20 7 M4 17 L7 17 M11 17 L20 17 M15 5 A2 2 0 1 0 15 9 A2 2 0 1 0 15 5 M9 15 A2 2 0 1 0 9 19 A2 2 0 1 0 9 15";
-                    active: root.tab == 2;
-                    clicked => { root.tab = 2; }
-                }
+                padding-left: root.side - 16px;
+                padding-right: root.side - 16px;
+                NavTab { text: "Inicio"; icon: I.home; active: root.tab == 0; clicked => { root.tab = 0; } }
+                NavTab { text: "Historial"; icon: I.list; active: root.tab == 1; clicked => { root.tab = 1; } }
+                NavTab { text: "Horario"; icon: I.clock; active: root.tab == 2; clicked => { root.tab = 2; } }
+                NavTab { text: "Ajustes"; icon: I.sliders; active: root.tab == 3; clicked => { root.tab = 3; } }
             }
+            Line { y: 0px; }
         }
     }
 }

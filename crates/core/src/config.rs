@@ -18,16 +18,10 @@ pub struct ServerConfig {
     /// Huella SHA256 del servidor (`SHA256:...`). Si falta, se rechaza la conexión y se muestra la huella
     /// para que el usuario la confirme: nunca se acepta una clave de servidor sin verificar.
     pub host_fingerprint: Option<String>,
-    /// Carpeta de respaldos vista desde Debian.
-    #[serde(default = "default_dir")]
-    pub backups_dir: String,
 }
 
 fn default_port() -> u16 {
     2222 // sshd dentro de Debian (WSL)
-}
-fn default_dir() -> String {
-    "/mnt/d/HOLOS-RESPALDOS".into()
 }
 
 impl ServerConfig {
