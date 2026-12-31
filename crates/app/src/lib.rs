@@ -4,16 +4,18 @@ mod viewmodel;
 
 use holos_server_core::{
     config::ServerConfig,
-    control::{execute, Action},
+    control::{execute, restore_test_command, Action},
     keygen,
     ssh::Ssh,
     status::{read_status, BackupStatus, Images, Settings},
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
-use viewmodel::{build_view, describe, diagnose, Diagnosis};
+use std::time::{Duration, Instant};
+use viewmodel::{ago, build_view, clean_fingerprint, describe, diagnose, finished, is_connection_error, Diagnosis};
 
 slint::include_modules!();
 
@@ -31,6 +33,15 @@ fn install_crash_log(dir: &Path) {
 
 /// Cada cuánto se vuelve a consultar mientras el servidor está trabajando.
 const POLL: Duration = Duration::from_secs(4);
+
+/// En escritorio la ventana suele quedar abierta: se vuelve a consultar sola. En el teléfono no, por la batería.
+const IDLE_REFRESH: Duration = Duration::from_secs(300);
+const ON_ANDROID: bool = cfg!(target_os = "android");
+
+thread_local! {
+    /// Última lectura del servidor (hilo de la interfaz): sirve para avisar de lo que terminó desde entonces.
+    static LAST: RefCell<Option<(BackupStatus, Instant)>> = const { RefCell::new(None) };
+}
 
 /// Abre una sesión, ejecuta la orden (si hay) y lee el estado resultante: (estado, ruta de conexión).
 async fn session(config_path: &Path, action: Option<&Action>) -> anyhow::Result<(BackupStatus, String)> {
@@ -98,7 +109,6 @@ fn show_status(ui: &MainWindow, status: &BackupStatus, route: String) {
         .rows
         .into_iter()
         .map(|r| SnapshotRow {
-            name: r.name.into(),
             title: r.title.into(),
             age: r.age.into(),
             size: r.size.into(),
@@ -108,6 +118,8 @@ fn show_status(ui: &MainWindow, status: &BackupStatus, route: String) {
             check: r.check.into(),
             protected: r.protected,
             complete: r.complete,
+            restore: (r.tone == viewmodel::Tone::Ok).then(|| restore_test_command(&r.name).ok()).flatten().unwrap_or_default().into(),
+            name: r.name.into(),
         })
         .collect();
     set_steps(ui, &diagnose(true, true, &Ok(route.clone())));
@@ -128,6 +140,13 @@ fn show_status(ui: &MainWindow, status: &BackupStatus, route: String) {
     ui.set_storage_used(view.storage_used);
     ui.set_paused(status.settings.paused);
     ui.set_log_text(view.log.into());
+    ui.set_history_text(view.history.into());
+    let [plain, full] = view.estimate;
+    ui.set_estimate_plain(plain.into());
+    ui.set_estimate_full(full.into());
+    ui.set_fits_plain(view.fits[0]);
+    ui.set_fits_full(view.fits[1]);
+    ui.set_updated_text("Actualizado hace un momento".into());
     ui.set_snapshots(ModelRc::new(VecModel::from(rows)));
     // Lo que se esté editando en Horario no se pisa al actualizar.
     let editing = ui.get_has_data() && ui.get_dirty();
@@ -159,9 +178,14 @@ fn toast(ui: &MainWindow, text: &str, error: bool) {
     ui.set_toast(text.into());
 }
 
+/// La clave en uso: la que indique config.toml si existe (en escritorio puede ser otra), o la del dispositivo.
+fn key_path(dir: &Path) -> PathBuf {
+    ServerConfig::load(&dir.join(CONFIG_FILE)).ok().map(|c| c.key_path).filter(|p| p.is_file()).unwrap_or_else(|| dir.join(KEY_FILE))
+}
+
 /// Crea la clave del dispositivo si no existe y devuelve su línea pública.
 fn ensure_device_key(dir: &Path) -> anyhow::Result<String> {
-    let path = dir.join(KEY_FILE);
+    let path = key_path(dir);
     if let Ok(text) = std::fs::read_to_string(&path) {
         return keygen::public_line(&text);
     }
@@ -172,19 +196,23 @@ fn ensure_device_key(dir: &Path) -> anyhow::Result<String> {
 }
 
 fn save_settings(dir: &Path, host: &str, tailscale: &str, port: &str, user: &str, fingerprint: &str) -> anyhow::Result<()> {
-    let (host, tailscale, user, fingerprint) = (host.trim(), tailscale.trim(), user.trim(), fingerprint.trim());
+    let (host, tailscale, user) = (host.trim(), tailscale.trim(), user.trim());
     anyhow::ensure!(!host.is_empty() || !tailscale.is_empty(), "Indica la dirección de Tailscale o la del Wi-Fi de casa.");
     anyhow::ensure!(!user.is_empty(), "Indica el usuario.");
-    anyhow::ensure!(fingerprint.starts_with("SHA256:"), "La huella del servidor es obligatoria (SHA256:...).");
+    let fingerprint = clean_fingerprint(fingerprint)
+        .ok_or_else(|| anyhow::anyhow!("La huella del servidor es obligatoria: SHA256: y 43 caracteres."))?;
     let port: u16 = port.trim().parse().map_err(|_| anyhow::anyhow!("Puerto no válido."))?;
-    ensure_device_key(dir)?;
+    let key_path = key_path(dir);
+    if !key_path.is_file() {
+        ensure_device_key(dir)?;
+    }
     ServerConfig {
         host: host.into(),
         tailscale_host: (!tailscale.is_empty()).then(|| tailscale.to_string()),
         port,
         user: user.into(),
-        key_path: dir.join(KEY_FILE),
-        host_fingerprint: Some(fingerprint.into()),
+        key_path,
+        host_fingerprint: Some(fingerprint),
     }
     .save(&dir.join(CONFIG_FILE))
 }
@@ -213,7 +241,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
             ui.set_tab(3);
         }
     }
-    if let Ok(text) = std::fs::read_to_string(config_dir.join(KEY_FILE)) {
+    if let Ok(text) = std::fs::read_to_string(key_path(&config_dir)) {
         if let Ok(line) = keygen::public_line(&text) {
             ui.set_public_key(line.into());
         }
@@ -228,7 +256,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         let runtime = runtime.clone();
         let path = config_path.clone();
-        let key = config_dir.join(KEY_FILE);
+        let dir = config_dir.clone();
         move |action: Option<Action>, done: &'static str| {
             let Some(ui) = weak.upgrade() else { return };
             if ui.get_control_busy() || (ui.get_busy() && action.is_none()) {
@@ -236,11 +264,11 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
             }
             ui.set_busy(true);
             ui.set_control_busy(action.is_some());
-            let (weak, path, key) = (weak.clone(), path.clone(), key.clone());
+            let (weak, path, dir) = (weak.clone(), path.clone(), dir.clone());
             runtime.spawn(async move {
                 let result = session(&path, action.as_ref()).await.map_err(|e| {
                     let message = format!("{e:#}");
-                    let d = diagnose(ServerConfig::load(&path).is_ok(), key.exists(), &Err(message.clone()));
+                    let d = diagnose(ServerConfig::load(&path).is_ok(), key_path(&dir).exists(), &Err(message.clone()));
                     (message, d)
                 });
                 let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -257,9 +285,16 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                                 ui.set_form(ui.get_saved());
                             }
                             show_status(&ui, &status, route);
-                            if action.is_some() {
-                                toast(&ui, done, false);
+                            let before = LAST.replace(Some((status.clone(), Instant::now())));
+                            match before.and_then(|(b, _)| finished(&b, &status)) {
+                                Some((text, error)) => toast(&ui, &text, error),
+                                None if action.is_some() => toast(&ui, done, false),
+                                None => {}
                             }
+                        }
+                        Err((message, d)) if action.is_some() && is_connection_error(&message) => {
+                            toast(&ui, &format!("No se hizo: {}.", d.headline), true);
+                            show_failure(&ui, &d);
                         }
                         // Una orden rechazada no significa que se haya perdido la conexión.
                         Err((message, _)) if action.is_some() => toast(&ui, &message, true),
@@ -285,6 +320,26 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         });
     }
     ui.on_refresh(refresh.clone());
+    // Antigüedad de los datos a la vista y, en escritorio, consulta periódica.
+    let clock = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let refresh = refresh.clone();
+        let path = config_path.clone();
+        let tried = Rc::new(Cell::new(Instant::now()));
+        clock.start(slint::TimerMode::Repeated, Duration::from_secs(20), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let age = LAST.with_borrow(|l| l.as_ref().map(|(_, at)| at.elapsed()));
+            if let Some(age) = age {
+                ui.set_updated_text(format!("Actualizado {}", ago(age.as_secs() as i64)).into());
+            }
+            let due = tried.get().elapsed() >= IDLE_REFRESH && age.is_none_or(|a| a >= IDLE_REFRESH);
+            if !ON_ANDROID && due && path.is_file() {
+                tried.set(Instant::now());
+                refresh();
+            }
+        });
+    }
 
     {
         let weak = ui.as_weak();
@@ -318,7 +373,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
             match saved {
                 Ok(()) => {
                     ui.set_settings_message("".into());
-                    if let Ok(text) = std::fs::read_to_string(dir.join(KEY_FILE)) {
+                    if let Ok(text) = std::fs::read_to_string(key_path(&dir)) {
                         if let Ok(line) = keygen::public_line(&text) {
                             ui.set_public_key(line.into());
                         }
@@ -332,7 +387,11 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
     }
 
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    setup_updates(&ui);
+    ui.set_can_share(ON_ANDROID);
+    // El canal solo publica el APK: en escritorio no hay nada que instalar.
+    if ON_ANDROID {
+        setup_updates(&ui);
+    }
 
     // Android dibuja bajo la barra de estado y la de navegación: se deja ese margen.
     #[cfg(target_os = "android")]
@@ -343,22 +402,20 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
 
     {
         let weak = ui.as_weak();
-        ui.on_copy_key(move || {
+        ui.on_copy(move |text| {
             let Some(ui) = weak.upgrade() else { return };
-            let text = ui.get_public_key().to_string();
-            ui.set_key_message(match copy_to_clipboard(&text) {
-                Ok(()) => "Clave copiada. Pégala donde la necesites.".into(),
-                Err(e) => format!("No se pudo copiar: {e:#}").into(),
-            });
+            match copy_to_clipboard(&ui, &text) {
+                Ok(()) => toast(&ui, "Copiado.", false),
+                Err(e) => toast(&ui, &format!("No se pudo copiar: {e:#}"), true),
+            }
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_share_key(move || {
             let Some(ui) = weak.upgrade() else { return };
-            let text = ui.get_public_key().to_string();
-            if let Err(e) = share(&text) {
-                ui.set_key_message(format!("No se pudo compartir: {e:#}").into());
+            if let Err(e) = share(&ui.get_public_key()) {
+                toast(&ui, &format!("No se pudo compartir: {e:#}"), true);
             }
         });
     }
@@ -399,7 +456,7 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
     let ui = MainWindow::new()?;
     ui.on_describe_form(|form| describe(&from_form(&form)).into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    let scenes: [(&str, fn(&MainWindow)); 12] = [
+    let scenes: [(&str, fn(&MainWindow)); 17] = [
         ("00-conectando", |ui| ui.set_busy(true)),
         ("01-sin-conexion", |ui| {
             ui.set_busy(false);
@@ -418,9 +475,12 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
         ("07-historial", |ui| {
             show(ui, &[]);
             ui.set_tab(1);
-            ui.set_open_row("2026-12-20_0300".into());
+            ui.set_open_row("2026-12-27_0300".into());
         }),
-        ("08-eliminar", |ui| ui.set_confirm_delete("2026-12-20_0300".into())),
+        ("08-eliminar", |ui| {
+            ui.set_open_row("2026-12-20_0300".into());
+            ui.set_confirm_delete("2026-12-20_0300".into());
+        }),
         ("09-horario", |ui| ui.set_tab(2)),
         ("10-horario-cambiado", |ui| {
             let mut form = ui.get_form();
@@ -430,7 +490,38 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
         }),
         ("11-ajustes", |ui| {
             ui.set_toast("".into());
+            ui.set_public_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEjemploEjemploEjemploEjemploEjemploEjemplo holos-server-desk".into());
             ui.set_tab(3);
+        }),
+        ("12-con-avisos", |ui| {
+            ui.set_form(ui.get_saved());
+            ui.set_tab(0);
+            show(ui, &[("1518 MB en 395 s", "1518 MB en 395 s. Faltan: claves-api windows-energia")]);
+        }),
+        ("13-poco-espacio", |ui| {
+            show(ui, &[("LIBRE_MB=235408", "LIBRE_MB=5120")]);
+            ui.set_confirm_run(true);
+            ui.set_run_images(true);
+        }),
+        ("14-datos-viejos", |ui| {
+            ui.set_confirm_run(false);
+            show(ui, &[]);
+            ui.set_updated_text("Actualizado hace 12 min".into());
+            show_failure(ui, &diagnose(true, true, &Err("No se pudo conectar".into())));
+        }),
+        ("15-huella", |ui| {
+            ui.set_has_data(false);
+            ui.set_offline_text("".into());
+            let seen = "Huella del servidor no confirmada (SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG)";
+            show_failure(ui, &diagnose(true, true, &Err(seen.into())));
+            ui.set_update_visible(true);
+            ui.set_update_text("Versión 0.1.11\n• feat: ejemplo de novedad de la versión".into());
+        }),
+        ("16-ancha", |ui| {
+            show(ui, &[]);
+            ui.set_confirm_delete("".into());
+            ui.set_tab(1);
+            ui.window().set_size(slint::LogicalSize::new(1100.0, 800.0));
         }),
     ];
     let (weak, step) = (ui.as_weak(), std::cell::Cell::new(0usize));
@@ -460,7 +551,8 @@ fn setup_updates(ui: &MainWindow) {
         let pending = pending.clone();
         std::thread::spawn(move || {
             if let Ok(Some(m)) = update::check(update::UPDATE_URL, update::current_version_code()) {
-                let text = format!("Hay una versión nueva: {}", m.version_name);
+                let news: Vec<&str> = m.notes.lines().take(3).collect();
+                let text = format!("Versión {}\n{}", m.version_name, news.join("\n")).trim_end().to_string();
                 *pending.lock().unwrap() = Some(m);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_update_text(text.into());
@@ -493,12 +585,13 @@ fn setup_updates(ui: &MainWindow) {
 }
 
 #[cfg(target_os = "android")]
-fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
+fn copy_to_clipboard(_: &MainWindow, text: &str) -> anyhow::Result<()> {
     update::android::copy_text(text)
 }
 #[cfg(not(target_os = "android"))]
-fn copy_to_clipboard(_: &str) -> anyhow::Result<()> {
-    anyhow::bail!("solo disponible en Android")
+fn copy_to_clipboard(ui: &MainWindow, text: &str) -> anyhow::Result<()> {
+    ui.invoke_put_on_clipboard(text.into());
+    Ok(())
 }
 #[cfg(target_os = "android")]
 fn share(text: &str) -> anyhow::Result<()> {

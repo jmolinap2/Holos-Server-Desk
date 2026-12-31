@@ -2,8 +2,8 @@
 
 Cliente ligero (Rust + Slint) para ver y gestionar los respaldos de la laptop servidor de Holos, en escritorio y Android.
 
-- **Inicio:** estado, respaldo a mano con progreso, próximo respaldo y espacio.
-- **Historial:** cada respaldo con su tamaño; comprobar su huella o eliminarlo.
+- **Inicio:** estado (también avisa si al último respaldo le faltó algo o queda poco espacio), respaldo a mano con tamaño previsto y progreso, próximo respaldo y espacio.
+- **Historial:** cada respaldo con su tamaño; comprobar su huella, copiar la orden que prueba su restauración o eliminarlo. Registro del servidor.
 - **Horario:** diario o semanal, hora, pausa, imágenes de Docker y cuánto se conserva.
 - **Ajustes:** conexión, clave del dispositivo y diagnóstico.
 
@@ -13,6 +13,9 @@ Restaurar se hace en el servidor con `holos-restaurar.sh`, a propósito: reempla
 
 - `crates/core`: SSH (russh, backend `ring`), estado y órdenes. Sin interfaz.
 - `crates/app`: pantallas Slint, compartidas por escritorio y Android.
+
+En escritorio: `F5` actualiza, `Ctrl+1`…`Ctrl+4` cambia de pestaña, `Esc` cierra o vuelve a Inicio, y los botones se recorren con `Tab`.
+Los datos se vuelven a leer solos cada 5 minutos (en Android no, por la batería).
 
 ## Seguridad
 - Se conecta al sshd de Debian (puerto 2222) con una clave dedicada y **exige la huella del servidor** (`host_fingerprint`).

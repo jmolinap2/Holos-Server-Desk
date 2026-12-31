@@ -1,5 +1,5 @@
 //! Traduce el estado del servidor a textos para la pantalla. Sin dependencias de Slint: se prueba aparte.
-use holos_server_core::status::{BackupStatus, Settings, Snapshot, OUTDATED_SERVER};
+use holos_server_core::status::{BackupStatus, Images, Settings, Snapshot, OUTDATED_SERVER};
 
 /// Tono de un mensaje: colores semánticos de la interfaz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub struct Diagnosis {
     pub steps: Vec<Step>,
     pub headline: String,
     pub help: String,
-    /// 0 = ninguna, 1 = copiar la clave del teléfono, 2 = abrir los ajustes de conexión.
+    /// 0 = ninguna, 1 = copiar la clave del dispositivo, 2 = abrir los ajustes de conexión.
     pub action: i32,
 }
 
@@ -45,13 +45,33 @@ fn step(label: &str, state: i32, note: &str) -> Step {
     Step { label: label.into(), state, note: note.into() }
 }
 
+const FINGERPRINT_COMMAND: &str = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub";
+
+fn seen_fingerprint(message: &str) -> Option<&str> {
+    let start = message.find("(SHA256:")? + 1;
+    message[start..].split(')').next()
+}
+
+/// Acepta la huella sola o la línea completa de `ssh-keygen -lf` («256 SHA256:… usuario (ED25519)»).
+pub fn clean_fingerprint(text: &str) -> Option<String> {
+    let token = text.split_whitespace().find(|t| t.starts_with("SHA256:"))?.trim_end_matches('=');
+    let hash = &token["SHA256:".len()..];
+    let ok = hash.len() == 43 && hash.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/');
+    ok.then(|| token.to_string())
+}
+
+/// El fallo es de conexión (no una orden que el servidor rechazó).
+pub fn is_connection_error(message: &str) -> bool {
+    ["No se pudo conectar", "rechazó la clave", "Huella"].iter().any(|t| message.contains(t))
+}
+
 /// Explica en llano en qué paso está la conexión y qué hacer. `outcome`: Ok(ruta) o Err(mensaje).
 pub fn diagnose(configured: bool, has_key: bool, outcome: &Result<String, String>) -> Diagnosis {
     const L: [&str; 5] = [
         "Servidor configurado",
-        "Clave de este teléfono",
+        "Clave de este dispositivo",
         "Conexión con el servidor",
-        "Teléfono autorizado en el servidor",
+        "Dispositivo autorizado en el servidor",
         "Respaldos leídos",
     ];
     let mk = |states: [i32; 5], notes: [&str; 5]| -> Vec<Step> {
@@ -68,8 +88,8 @@ pub fn diagnose(configured: bool, has_key: bool, outcome: &Result<String, String
     if !has_key {
         return Diagnosis {
             steps: mk([1, 2, 0, 0, 0], ["", "Todavía no se generó", "", "", ""]),
-            headline: "Falta la clave de este teléfono".into(),
-            help: "En Ajustes toca «Generar clave del dispositivo».".into(),
+            headline: "Falta la clave de este dispositivo".into(),
+            help: "En Ajustes toca «Generar clave».".into(),
             action: 2,
         };
     }
@@ -81,21 +101,24 @@ pub fn diagnose(configured: bool, has_key: bool, outcome: &Result<String, String
             action: 0,
         },
         Err(msg) if msg.contains("rechazó la clave") => Diagnosis {
-            steps: mk([1, 1, 1, 2, 0], ["", "", "El servidor respondió", "El servidor no conoce la clave de este teléfono", ""]),
-            headline: "Falta autorizar este teléfono".into(),
-            help: "El servidor responde, pero no conoce la clave de este teléfono. Se autoriza una sola vez: copia la clave y agrégala a ~/.ssh/authorized_keys del usuario en el servidor. Después toca actualizar.".into(),
+            steps: mk([1, 1, 1, 2, 0], ["", "", "El servidor respondió", "El servidor no conoce la clave de este dispositivo", ""]),
+            headline: "Falta autorizar este dispositivo".into(),
+            help: "El servidor responde, pero no conoce la clave de este dispositivo. Se autoriza una sola vez: copia la clave y agrégala a ~/.ssh/authorized_keys del usuario en el servidor. Después toca actualizar.".into(),
             action: 1,
         },
         Err(msg) if msg.contains("Huella") => Diagnosis {
             steps: mk([1, 1, 2, 0, 0], ["", "", "La huella del servidor no coincide", "", ""]),
             headline: "La huella del servidor no coincide".into(),
-            help: "Revisa la huella en Ajustes. Si cambiaste el servidor, escribe la nueva; si no, no sigas: podría no ser tu servidor.".into(),
+            help: format!(
+                "{}Compárala con la que muestra el propio servidor: {FINGERPRINT_COMMAND}. Si coincide, escríbela en Ajustes; si no, no sigas: podría no ser tu servidor.",
+                seen_fingerprint(msg).map(|f| format!("El servidor presentó {f}. ")).unwrap_or_default()
+            ),
             action: 2,
         },
         Err(msg) if msg.contains("No se pudo conectar") || msg.contains("sin respuesta") => Diagnosis {
             steps: mk([1, 1, 2, 0, 0], ["", "", "No responde por Tailscale ni por el Wi-Fi de casa", "", ""]),
             headline: "No se alcanza el servidor".into(),
-            help: "Comprueba que la laptop servidor esté encendida. Comprueba que Tailscale esté activo en el teléfono y en la laptop, y que la IP 100.x.x.x de Ajustes sea la correcta.".into(),
+            help: "Comprueba que la laptop servidor esté encendida. Comprueba que Tailscale esté activo en este dispositivo y en la laptop, y que la IP 100.x.x.x de Ajustes sea la correcta.".into(),
             action: 2,
         },
         Err(msg) if msg.contains(OUTDATED_SERVER) => Diagnosis {
@@ -128,7 +151,72 @@ pub struct View {
     pub storage_note: String,
     pub storage_used: f32,
     pub rows: Vec<Row>,
+    pub history: String,
+    /// Tamaño previsto de un respaldo a mano, sin y con imágenes, y si cabe.
+    pub estimate: [String; 2],
+    pub fits: [bool; 2],
     pub log: String,
+}
+
+/// Espacio libre que exige el script del servidor (MB): sin imágenes y con ellas.
+const MIN_FREE_MB: [u64; 2] = [2048, 8192];
+
+/// Partes que el respaldo no pudo incluir («1518 MB en 395 s. Faltan: claves-api»), en palabras.
+fn missing_parts(detail: &str) -> Option<String> {
+    let parts: Vec<&str> = detail.split_once("Faltan:")?.1.split_whitespace().collect();
+    let name = |p: &str| match p {
+        "claves-api" => "las claves de cifrado del API".to_string(),
+        "claves-worker" => "las claves de cifrado del worker".into(),
+        "sistema-debian" => "la configuración de Debian".into(),
+        "windows-wslconfig" => "la configuración de WSL".into(),
+        "windows-tareas" => "las tareas programadas de Windows".into(),
+        "windows-energia" => "el plan de energía de Windows".into(),
+        "windows-powershell" => "la configuración de Windows".into(),
+        other => other.into(),
+    };
+    (!parts.is_empty()).then(|| parts.into_iter().map(name).collect::<Vec<_>>().join(", "))
+}
+
+fn estimate(st: &BackupStatus, images: bool) -> (String, bool) {
+    let need = MIN_FREE_MB[images as usize];
+    if st.total_mb > 0 && st.free_mb < need {
+        return (format!("No cabe: hacen falta {} libres y quedan {}.", human_size(need << 20), human_size(st.free_mb << 20)), false);
+    }
+    let like = st.snapshots.iter().find(|s| s.complete && (!images || s.images_size > 0));
+    let size = like.map(|s| s.size + if images { s.images_size } else { 0 });
+    (size.map(|b| format!("Ocupará unos {}.", human_size(b))).unwrap_or_default(), true)
+}
+
+fn history_summary(st: &BackupStatus) -> String {
+    let total = st.snapshots.len();
+    let bytes: u64 = st.snapshots.iter().map(|s| s.size + s.images_size).sum();
+    let damaged = st.snapshots.iter().filter(|s| s.check.is_some_and(|c| !c.ok)).count();
+    let partial = st.snapshots.iter().filter(|s| !s.complete).count();
+    let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = vec![count(total, "respaldo", "respaldos"), human_size(bytes)];
+    if damaged > 0 {
+        parts.push(count(damaged, "dañado", "dañados"));
+    }
+    if partial > 0 {
+        parts.push(count(partial, "incompleto", "incompletos"));
+    }
+    parts.join(" · ")
+}
+
+/// Qué terminó entre dos lecturas del estado: (mensaje, es un error).
+pub fn finished(before: &BackupStatus, after: &BackupStatus) -> Option<(String, bool)> {
+    if let Some(l) = after.last.as_ref().filter(|l| before.last.as_ref().map(|b| b.finished) != Some(l.finished)) {
+        return Some(if l.ok { (format!("Respaldo terminado: {}.", l.detail), false) } else { (format!("El respaldo no terminó. {}.", l.detail), true) });
+    }
+    after.snapshots.iter().find_map(|s| {
+        let check = s.check?;
+        let old = before.snapshots.iter().find(|b| b.name == s.name).and_then(|b| b.check);
+        if old == Some(check) {
+            return None;
+        }
+        let date = when(s.epoch, after.offset, after.now);
+        Some(if check.ok { (format!("{date}: el archivo está íntegro."), false) } else { (format!("{date}: el archivo está dañado."), true) })
+    })
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -231,11 +319,18 @@ pub fn build_view(st: &BackupStatus) -> View {
     } else if let Some(l) = failed {
         (Tone::Danger, "Requiere atención", "El último respaldo falló".into(),
             format!("{} ({}). {last_text}", l.detail, ago(st.now - l.finished)))
+    } else if latest_complete.is_some_and(|s| !is_good(s)) {
+        (Tone::Danger, "Requiere atención", "El respaldo más reciente está dañado".into(), format!("Haz uno nuevo ahora. {last_text}"))
     } else if st.settings.paused {
         (Tone::Warning, "Pausado", "Respaldos en pausa".into(),
             format!("No se hará ninguno automático hasta que los reanudes. {last_text}"))
     } else if st.late {
         (Tone::Warning, "Atrasado", "Falta un respaldo programado".into(), last_text)
+    } else if let Some(parts) = st.last.as_ref().and_then(|l| missing_parts(&l.detail)) {
+        (Tone::Warning, "Con avisos", "El último respaldo no incluyó todo".into(), format!("Faltó: {parts}. {last_text}"))
+    } else if st.total_mb > 0 && st.free_mb < MIN_FREE_MB[(st.settings.images != Images::Never) as usize] {
+        (Tone::Warning, "Poco espacio", "El pendrive se está llenando".into(),
+            format!("Quedan {} libres y el próximo respaldo podría no caber. Elimina alguno viejo o conserva menos.", human_size(st.free_mb << 20)))
     } else {
         let s = good.expect("comprobado arriba");
         (Tone::Ok, "Todo en orden", format!("Respaldado {}", ago(st.now - s.epoch)),
@@ -243,6 +338,7 @@ pub fn build_view(st: &BackupStatus) -> View {
     };
     let used = st.total_mb.saturating_sub(st.free_mb);
     let backups: u64 = st.snapshots.iter().map(|s| s.size + s.images_size).sum();
+    let ((plain, plain_fits), (full, full_fits)) = (estimate(st, false), estimate(st, true));
     let protected = latest_complete.map(|s| s.name.as_str());
     View {
         tone,
@@ -264,6 +360,9 @@ pub fn build_view(st: &BackupStatus) -> View {
         storage_note: format!("Los respaldos ocupan {}", human_size(backups)),
         storage_used: if st.total_mb == 0 { 0.0 } else { used as f32 / st.total_mb as f32 },
         rows: st.snapshots.iter().map(|s| row(s, st, protected == Some(s.name.as_str()))).collect(),
+        history: history_summary(st),
+        estimate: [plain, full],
+        fits: [plain_fits, full_fits],
         log: st.log.iter().rev().take(40).cloned().collect::<Vec<_>>().join("\n"),
     }
 }
@@ -346,6 +445,56 @@ mod tests {
         assert_eq!(title(&|s| s.last = Some(LastResult { ok: false, finished: 0, detail: "x".into() })), "El último respaldo falló");
         assert_eq!(title(&|s| s.settings.paused = true), "Respaldos en pausa");
         assert_eq!(title(&|s| s.late = true), "Falta un respaldo programado");
+    }
+
+    #[test]
+    fn avisos_que_no_son_fallos() {
+        let mut s = sample();
+        s.last = Some(LastResult { ok: true, finished: 0, detail: "9 MB en 3 s. Faltan: claves-api otra".into() });
+        let v = build_view(&s);
+        assert_eq!((v.tone, v.badge.as_str()), (Tone::Warning, "Con avisos"));
+        assert!(v.detail.starts_with("Faltó: las claves de cifrado del API, otra."));
+
+        let mut s = sample();
+        s.free_mb = 5000;
+        let v = build_view(&s);
+        assert_eq!((v.badge.as_str(), v.fits), ("Poco espacio", [true, false]));
+        s.settings.images = Images::Never;
+        assert_eq!(build_view(&s).tone, Tone::Ok);
+
+        let mut s = sample();
+        s.snapshots[0].check.as_mut().unwrap().ok = false;
+        assert_eq!(build_view(&s).title, "El respaldo más reciente está dañado");
+    }
+
+    #[test]
+    fn resumen_y_estimacion() {
+        let v = build_view(&sample());
+        assert_eq!(v.history, "4 respaldos · 3,4 GB · 1 dañado · 1 incompleto");
+        assert_eq!(v.estimate, ["Ocupará unos 374 MB.", "Ocupará unos 1,5 GB."]);
+    }
+
+    #[test]
+    fn avisa_al_terminar() {
+        let before = sample();
+        assert_eq!(finished(&before, &before), None);
+        let mut after = sample();
+        after.last = Some(LastResult { ok: false, finished: 9, detail: "Sin espacio".into() });
+        assert_eq!(finished(&before, &after), Some(("El respaldo no terminó. Sin espacio.".into(), true)));
+        let mut after = sample();
+        after.snapshots[2].check = Some(holos_server_core::status::Check { ok: true, at: 9 });
+        assert_eq!(finished(&before, &after), Some(("vie 25 dic · 03:00: el archivo está íntegro.".into(), false)));
+    }
+
+    #[test]
+    fn huellas() {
+        let fp = format!("SHA256:{}", "aB3+/".repeat(9)[..43].to_string());
+        assert_eq!(clean_fingerprint(&format!(" 256 {fp} root@x (ED25519)\n")), Some(fp.clone()));
+        assert_eq!(clean_fingerprint("SHA256:corta"), None);
+        assert_eq!(clean_fingerprint(""), None);
+        let d = diagnose(true, true, &Err(format!("Huella del servidor no confirmada ({fp}). Si es la tuya")));
+        assert!(d.help.starts_with(&format!("El servidor presentó {fp}. ")));
+        assert!(is_connection_error("El servidor rechazó la clave SSH") && !is_connection_error("Hay una operación en curso."));
     }
 
     #[test]

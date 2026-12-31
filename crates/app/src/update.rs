@@ -184,7 +184,7 @@ pub mod android {
             let manager = env
                 .call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?
                 .l()?;
-            let label = env.new_string("Clave de Holos Server Desk")?;
+            let label = env.new_string("Holos Server Desk")?;
             let value = env.new_string(text)?;
             let clip = env
                 .call_static_method(

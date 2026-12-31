@@ -83,6 +83,24 @@ export component Icon inherits Path {
     fill: transparent;
 }
 
+// Foco de teclado (Tab, Intro y espacio) con su borde visible. Se pone debajo del TouchArea.
+export component FocusTarget inherits FocusScope {
+    in property <length> radius: T.r-m;
+    callback activated();
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == Key.Space) {
+            root.activated();
+            return accept;
+        }
+        return reject;
+    }
+    Rectangle {
+        border-radius: root.radius;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: T.accent-text;
+    }
+}
+
 export component Line inherits Rectangle { height: 1px; background: T.border-subtle; }
 
 export component Card inherits Rectangle {
@@ -103,6 +121,8 @@ export component Note inherits Text {
     color: T.text-secondary;
     font-size: T.body-s;
     wrap: word-wrap;
+    // Una palabra larga (huella, ruta) se parte en vez de ensanchar la página
+    min-width: 0px;
 }
 
 export component Pill inherits Rectangle {
@@ -143,7 +163,8 @@ export component PrimaryButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    FocusTarget { enabled: root.enabled; activated => { root.clicked(); } }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default; clicked => { root.clicked(); } }
 }
 
 export component SecondaryButton inherits Rectangle {
@@ -170,7 +191,8 @@ export component SecondaryButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    FocusTarget { enabled: root.enabled; activated => { root.clicked(); } }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default; clicked => { root.clicked(); } }
 }
 
 export component Field inherits VerticalLayout {
@@ -179,9 +201,10 @@ export component Field inherits VerticalLayout {
     in property <string> placeholder;
     in property <InputType> input-type: InputType.text;
     in-out property <string> value;
+    callback accepted();
     spacing: 6px;
     Text { text: root.label; color: T.text-secondary; font-size: T.label; font-weight: 500; }
-    LineEdit { text <=> root.value; placeholder-text: root.placeholder; input-type: root.input-type; height: 44px; min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; }
+    LineEdit { text <=> root.value; accepted => { root.accepted(); } placeholder-text: root.placeholder; input-type: root.input-type; height: 44px; min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; }
     if root.hint != "": Text { text: root.hint; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
 }
 
@@ -223,7 +246,8 @@ export component Toggle inherits Rectangle {
             }
         }
     }
-    TouchArea { clicked => { root.toggled(); } }
+    FocusTarget { activated => { root.toggled(); } }
+    TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
 }
 
 // Opciones excluyentes en fila (también los días de la semana)
@@ -261,7 +285,8 @@ export component Segmented inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            area := TouchArea { clicked => { root.picked(i); } }
+            FocusTarget { radius: 9px; activated => { root.picked(i); } }
+            area := TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
         }
     }
 }
@@ -280,7 +305,8 @@ export component StepButton inherits Rectangle {
     border-radius: 10px;
     background: area.pressed ? T.border-strong : T.raised;
     Icon { d: root.icon; size: 18px; tint: root.enabled ? T.text-primary : T.text-disabled; }
-    area := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    FocusTarget { enabled: root.enabled; radius: 10px; activated => { root.clicked(); } }
+    area := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default; clicked => { root.clicked(); } }
 }
 
 // Hora o minutos, con flechas y en círculo
@@ -390,9 +416,11 @@ export component NavTab inherits Rectangle {
     in property <string> text;
     in property <string> icon;
     in property <bool> active;
+    // Punto de aviso: hay cambios sin guardar
+    in property <bool> dot: false;
     callback clicked();
     accessible-role: button;
-    accessible-label: text;
+    accessible-label: root.dot ? text + ", cambios sin guardar" : text;
     accessible-action-default => { root.clicked(); }
     horizontal-stretch: 1;
     VerticalLayout {
@@ -407,5 +435,7 @@ export component NavTab inherits Rectangle {
             horizontal-alignment: center;
         }
     }
-    TouchArea { clicked => { root.clicked(); } }
+    if root.dot: Rectangle { x: parent.width / 2 + 10px; y: 10px; width: 8px; height: 8px; border-radius: 4px; background: T.warning; }
+    FocusTarget { activated => { root.clicked(); } }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }

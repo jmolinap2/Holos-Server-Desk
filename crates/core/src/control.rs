@@ -32,6 +32,11 @@ fn check_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
+/// Orden que prueba un respaldo en el servidor sin tocar nada (se ejecuta allí, desde la carpeta de HolosCoreOps).
+pub fn restore_test_command(name: &str) -> Result<String> {
+    Ok(format!("sudo bash scripts/respaldos/holos-restaurar.sh --prueba /mnt/d/HOLOS-RESPALDOS/{}.holosbackup.tar", check_name(name)?))
+}
+
 impl Action {
     pub fn arguments(&self) -> Result<String> {
         Ok(match self {
@@ -96,6 +101,7 @@ mod tests {
         for bad in ["2026-12-27_0300;id", "../../etc/passwd", "", "2026-12-27_03 0", "$(id)"] {
             assert!(Action::Delete(bad.into()).arguments().is_err());
             assert!(Action::Verify(bad.into()).arguments().is_err());
+            assert!(restore_test_command(bad).is_err());
         }
         assert!(!safe_path("/tmp/x; rm"));
         assert!(!safe_path("relativa.sh"));
