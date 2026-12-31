@@ -155,6 +155,11 @@ export component MainWindow inherits Window {
     in property <string> update-text;
     in property <bool> update-busy: false;
     callback install-update();
+    // Solo Android instala actualizaciones
+    in property <bool> can-update: false;
+    in property <bool> update-checking: false;
+    in property <string> update-status: "Todavía no se ha comprobado.";
+    callback check-updates();
     callback refresh();
     callback generate-key();
     // Enviar a otra app solo existe en Android
@@ -726,7 +731,29 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    Text { text: "Holos Server Desk " + root.app-version; color: T.text-tertiary; font-size: T.label; horizontal-alignment: center; }
+                    Overline { text: "APLICACIÓN"; }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                spacing: 2px;
+                                Text { text: "Holos Server Desk " + root.app-version; color: T.text-primary; font-size: T.body; font-weight: 500; }
+                                if root.can-update && root.update-visible: Text { text: "Actualización disponible"; color: T.info; font-size: T.label; font-weight: 600; }
+                                Note { text: !root.can-update ? "La versión de escritorio se actualiza compilando el código más reciente." : (root.update-visible ? root.update-text : root.update-status); }
+                            }
+                            if root.can-update && root.update-visible: PrimaryButton {
+                                text: root.update-busy ? "Espera…" : "Actualizar ahora";
+                                enabled: !root.update-busy;
+                                clicked => { root.install-update(); }
+                            }
+                            if root.can-update: SecondaryButton {
+                                text: root.update-checking ? "Buscando…" : "Buscar actualizaciones";
+                                enabled: !root.update-checking && !root.update-busy;
+                                clicked => { root.check-updates(); }
+                            }
+                        }
+                    }
                 }
 
                 // Resultado de la última orden

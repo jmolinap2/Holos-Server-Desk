@@ -50,7 +50,9 @@ pub fn parse_manifest(text: &str) -> anyhow::Result<Manifest> {
 pub fn check(manifest_url: &str, current: u64) -> anyhow::Result<Option<Manifest>> {
     anyhow::ensure!(manifest_url.starts_with("https://"), "El canal de actualización debe ser https.");
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
-    let mut response = ureq::get(format!("{manifest_url}?cache={stamp}")).call()?;
+    // Con límite: sin él, una red colgada dejaría la búsqueda sin terminar nunca.
+    let request = ureq::get(format!("{manifest_url}?cache={stamp}"));
+    let mut response = request.config().timeout_global(Some(std::time::Duration::from_secs(20))).build().call()?;
     let text = response.body_mut().read_to_string()?;
     let manifest = parse_manifest(&text)?;
     Ok((manifest.version_code > current).then_some(manifest))

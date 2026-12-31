@@ -5,7 +5,7 @@ Cliente ligero (Rust + Slint) para ver y gestionar los respaldos de la laptop se
 - **Inicio:** estado (también avisa si al último respaldo le faltó algo o queda poco espacio), respaldo a mano con tamaño previsto y progreso, próximo respaldo y espacio.
 - **Historial:** cada respaldo con su tamaño; comprobar su huella, copiar la orden que prueba su restauración o eliminarlo. Registro del servidor.
 - **Horario:** diario o semanal, hora, pausa, imágenes de Docker y cuánto se conserva.
-- **Ajustes:** conexión, clave del dispositivo y diagnóstico.
+- **Ajustes:** conexión, clave del dispositivo, diagnóstico y actualizaciones de la app (Android).
 
 La app no hace los respaldos: los hace `holos-respaldo.sh` en el servidor (repo HolosCoreOps, `scripts/respaldos`).
 La app lee `--estado` y da órdenes (`--lanzar`, `--configurar`, `--eliminar`). Horario, reintentos y retención viven allí.

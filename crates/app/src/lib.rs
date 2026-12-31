@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use viewmodel::{ago, build_view, clean_fingerprint, describe, diagnose, finished, is_connection_error, Diagnosis};
 
 slint::include_modules!();
@@ -36,6 +36,8 @@ const POLL: Duration = Duration::from_secs(4);
 
 /// En escritorio la ventana suele quedar abierta: se vuelve a consultar sola. En el teléfono no, por la batería.
 const IDLE_REFRESH: Duration = Duration::from_secs(300);
+/// La app puede quedar abierta días en segundo plano: se vuelve a mirar si hay versión nueva.
+const UPDATE_EVERY: Duration = Duration::from_secs(6 * 3600);
 const ON_ANDROID: bool = cfg!(target_os = "android");
 
 thread_local! {
@@ -353,6 +355,8 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         let refresh = refresh.clone();
         let path = config_path.clone();
         let tried = Rc::new(Cell::new(Instant::now()));
+        // Hora del reloj y no `Instant`, que no avanza con el teléfono dormido.
+        let checked = Cell::new(SystemTime::now());
         clock.start(slint::TimerMode::Repeated, Duration::from_secs(20), move || {
             let Some(ui) = weak.upgrade() else { return };
             let age = LAST.with_borrow(|l| l.as_ref().map(|(_, at)| at.elapsed()));
@@ -360,6 +364,10 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                 ui.set_updated_text(ago(age.as_secs() as i64).into());
             }
             let due = tried.get().elapsed() >= IDLE_REFRESH && age.is_none_or(|a| a >= IDLE_REFRESH);
+            if ON_ANDROID && checked.get().elapsed().is_ok_and(|e| e >= UPDATE_EVERY) {
+                checked.set(SystemTime::now());
+                ui.invoke_check_updates();
+            }
             if !ON_ANDROID && due && path.is_file() {
                 tried.set(Instant::now());
                 refresh();
@@ -417,6 +425,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
 
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_can_share(ON_ANDROID);
+    ui.set_can_update(ON_ANDROID);
     // El canal solo publica el APK: en escritorio no hay nada que instalar.
     if ON_ANDROID {
         setup_updates(&ui);
@@ -485,7 +494,7 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
     let ui = MainWindow::new()?;
     ui.on_describe_form(|form| describe(&from_form(&form)).into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    let scenes: [(&str, fn(&MainWindow)); 21] = [
+    let scenes: [(&str, fn(&MainWindow)); 23] = [
         ("00-conectando", |ui| ui.set_busy(true)),
         ("01-sin-conexion", |ui| {
             ui.set_busy(false);
@@ -573,6 +582,18 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
             show(ui, &[("PAUSADO=no", "PAUSADO=si")]);
             ui.set_tab(2);
         }),
+        ("21-app-al-dia", |ui| {
+            show(ui, &[]);
+            show_connection(ui, ServerConfig { host: "".into(), tailscale_host: Some("100.64.0.10".into()), port: 2222, user: "usuario".into(), key_path: PathBuf::new(), host_fingerprint: Some("SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".into()) });
+            ui.set_settings_field(0);
+            ui.set_can_update(true);
+            show_update(ui, None);
+            ui.set_tab(3);
+        }),
+        ("22-app-nueva", |ui| {
+            let found = update::parse_manifest(r#"{"versionCode":9,"versionName":"0.1.13","apkUrl":"a.apk","sha256":"0000000000000000000000000000000000000000000000000000000000000000","notes":"• feat: ejemplo de novedad"}"#);
+            show_update(ui, Some(&found.expect("ejemplo")));
+        }),
         ("20-ancha", |ui| {
             show(ui, &[]);
             ui.set_confirm_delete("".into());
@@ -597,7 +618,14 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
     ui.run()
 }
 
-/// Busca actualizaciones al abrir; en Android, el botón descarga, verifica el SHA-256 e instala.
+fn show_update(ui: &MainWindow, found: Option<&update::Manifest>) {
+    ui.set_update_visible(found.is_some());
+    let Some(m) = found else { return ui.set_update_status("Tienes la última versión.".into()) };
+    let news: Vec<&str> = m.notes.lines().take(3).collect();
+    ui.set_update_text(format!("Versión {}\n{}", m.version_name, news.join("\n")).trim_end().into());
+}
+
+/// Busca actualizaciones al abrir y cuando se pide; el botón descarga, verifica el SHA-256 e instala.
 fn setup_updates(ui: &MainWindow) {
     use std::sync::Mutex;
     let pending: Arc<Mutex<Option<update::Manifest>>> = Arc::new(Mutex::new(None));
@@ -605,18 +633,29 @@ fn setup_updates(ui: &MainWindow) {
     {
         let weak = ui.as_weak();
         let pending = pending.clone();
-        std::thread::spawn(move || {
-            if let Ok(Some(m)) = update::check(update::UPDATE_URL, update::current_version_code()) {
-                let news: Vec<&str> = m.notes.lines().take(3).collect();
-                let text = format!("Versión {}\n{}", m.version_name, news.join("\n")).trim_end().to_string();
-                *pending.lock().unwrap() = Some(m);
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    ui.set_update_text(text.into());
-                    ui.set_update_visible(true);
-                });
+        ui.on_check_updates(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_update_checking() || ui.get_update_busy() {
+                return;
             }
+            ui.set_update_checking(true);
+            let (weak, pending) = (weak.clone(), pending.clone());
+            std::thread::spawn(move || {
+                let result = update::check(update::UPDATE_URL, update::current_version_code());
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_update_checking(false);
+                    match result {
+                        Ok(found) => {
+                            show_update(&ui, found.as_ref());
+                            *pending.lock().unwrap() = found;
+                        }
+                        Err(_) => ui.set_update_status("No se pudo comprobar. Revisa tu conexión a internet.".into()),
+                    }
+                });
+            });
         });
     }
+    ui.invoke_check_updates();
 
     let weak = ui.as_weak();
     ui.on_install_update(move || {
