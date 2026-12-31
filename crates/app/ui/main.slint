@@ -1,4 +1,4 @@
-import { ScrollView, TextEdit, Spinner } from "std-widgets.slint";
+import { ScrollView, Spinner } from "std-widgets.slint";
 import { T, I, StepRow, Icon, Line, FocusTarget, Card, Overline, Note, Pill, PrimaryButton, SecondaryButton, Field, Toggle, Segmented, TimePart, Counter, Bar, StepList, NavTab } from "widgets.slint";
 
 export struct SnapshotRow {
@@ -26,6 +26,14 @@ export struct ScheduleForm {
     images: int,
     keep-days: int,
     keep-weeks: int,
+}
+
+export struct ConnectionForm {
+    tailscale: string,
+    host: string,
+    port: string,
+    user: string,
+    fingerprint: string,
 }
 
 // Página con desplazamiento; en ventanas anchas el contenido queda centrado
@@ -103,7 +111,29 @@ export component MainWindow inherits Window {
     in-out property <string> cfg-user;
     in-out property <string> cfg-fingerprint;
     in property <string> public-key;
+    // Campo con error: 0 = ninguno, 1 = Tailscale, 2 = Wi-Fi, 3 = puerto, 4 = usuario, 5 = huella, 6 = otro
+    in-out property <int> settings-field: 0;
     in property <string> settings-message;
+    in-out property <bool> edit-connection: false;
+    property <ConnectionForm> conn-form: {
+        tailscale: root.cfg-tailscale, host: root.cfg-host, port: root.cfg-port, user: root.cfg-user, fingerprint: root.cfg-fingerprint
+    };
+    property <ConnectionForm> conn-saved;
+    property <bool> conn-dirty: root.conn-form != root.conn-saved;
+    property <bool> show-connection: root.edit-connection || root.conn-dirty || root.settings-field != 0 || root.route-text == "";
+    public function connection-saved() {
+        root.conn-saved = root.conn-form;
+        root.edit-connection = false;
+    }
+    function discard-connection() {
+        root.cfg-tailscale = root.conn-saved.tailscale;
+        root.cfg-host = root.conn-saved.host;
+        root.cfg-port = root.conn-saved.port;
+        root.cfg-user = root.conn-saved.user;
+        root.cfg-fingerprint = root.conn-saved.fingerprint;
+        root.settings-field = 0;
+        root.edit-connection = false;
+    }
     in property <string> app-version;
 
     // Órdenes
@@ -157,6 +187,8 @@ export component MainWindow inherits Window {
         return false;
     }
     changed tab => { keys.focus(); }
+    // Al cerrarse el formulario desaparece el campo con el foco
+    changed show-connection => { if (!root.show-connection) { keys.focus(); } }
     forward-focus: keys;
 
     keys := FocusScope {
@@ -205,7 +237,7 @@ export component MainWindow inherits Window {
                                 }
                             }
                             Text {
-                                text: root.route-text != "" ? root.updated-text + " · " + root.route-text : (root.busy ? "Conectando…" : "Sin conexión");
+                                text: root.route-text != "" ? root.route-text + " · leído " + root.updated-text : (root.busy ? "Conectando…" : "Sin conexión");
                                 color: T.text-secondary;
                                 font-size: T.label;
                                 overflow: elide;
@@ -315,7 +347,7 @@ export component MainWindow inherits Window {
                             if root.running: Text { text: "Puedes cerrar la app: el servidor sigue solo."; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
 
                             if root.action-kind == 1 && !root.busy: PrimaryButton {
-                                text: "Copiar clave de este dispositivo";
+                                text: "Copiar la clave";
                                 clicked => { root.copy(root.public-key); }
                             }
                             if root.action-kind == 1 && !root.busy && root.can-share: SecondaryButton {
@@ -494,6 +526,23 @@ export component MainWindow inherits Window {
                         }
 
                         if root.has-data: Card {
+                            background: root.dirty ? T.warning-subtle : T.card;
+                            border-color: root.dirty ? T.warning.with-alpha(0.4) : T.border-subtle;
+                            HorizontalLayout {
+                                padding: 16px;
+                                spacing: 14px;
+                                VerticalLayout { alignment: start; Icon { d: root.form.automatic ? I.clock : I.pause; tint: root.dirty ? T.warning : T.accent-text; } }
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    horizontal-stretch: 1;
+                                    Text { text: root.dirty ? "Así quedará al guardar" : "Horario actual"; color: root.dirty ? T.warning : T.text-tertiary; font-size: T.label; font-weight: 600; }
+                                    Note { text: root.describe-form(root.form); color: T.text-primary; }
+                                }
+                            }
+                        }
+
+                        if root.has-data: Overline { text: "CUÁNDO"; }
+                        if root.has-data: Card {
                             VerticalLayout {
                                 padding: 16px;
                                 spacing: 16px;
@@ -524,6 +573,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        if root.has-data: Overline { text: "QUÉ INCLUYE"; }
                         if root.has-data: Card {
                             VerticalLayout {
                                 padding: 16px;
@@ -543,16 +593,16 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        if root.has-data: Overline { text: "CUÁNTO SE CONSERVA"; }
                         if root.has-data: Card {
                             VerticalLayout {
                                 padding: 16px;
                                 spacing: 14px;
-                                Counter { label: "Días"; note: "Se conservan todos los de esos días"; value: root.form.keep-days; min: 1; max: 60; picked(v) => { root.form.keep-days = v; } }
+                                Counter { label: "Últimos días"; note: "Todos los de esos días"; value: root.form.keep-days; min: 1; max: 60; picked(v) => { root.form.keep-days = v; } }
                                 Line { }
-                                Counter { label: "Semanas"; note: "Después, uno por semana"; value: root.form.keep-weeks; min: 0; max: 52; picked(v) => { root.form.keep-weeks = v; } }
+                                Counter { label: "Semanas"; note: "Uno de cada semana"; value: root.form.keep-weeks; min: 0; max: 52; picked(v) => { root.form.keep-weeks = v; } }
                             }
                         }
-                        if root.has-data: Note { text: root.describe-form(root.form); }
                     }
                     if root.has-data && root.dirty: Rectangle {
                         background: T.bar;
@@ -579,52 +629,102 @@ export component MainWindow inherits Window {
                 if root.tab == 3: Page {
                     side: root.side;
 
-                    Overline { text: "SERVIDOR"; }
+                    Overline { text: "CONEXIÓN"; }
                     Card {
                         VerticalLayout {
                             padding: 16px;
                             spacing: 16px;
-                            Field {
-                                label: "Tailscale (recomendado)";
-                                placeholder: "100.x.x.x";
-                                hint: "Funciona en casa y fuera. Requiere Tailscale activo en este dispositivo.";
-                                value <=> root.cfg-tailscale; accepted => { root.save-settings(); }
-                            }
-                            Field { label: "Wi-Fi de casa (opcional)"; placeholder: "192.168.x.x"; value <=> root.cfg-host; accepted => { root.save-settings(); } }
                             HorizontalLayout {
-                                spacing: 12px;
-                                Field { label: "Puerto"; placeholder: "2222"; input-type: InputType.number; value <=> root.cfg-port; accepted => { root.save-settings(); } width: 110px; }
-                                Field { label: "Usuario"; placeholder: "usuario"; value <=> root.cfg-user; accepted => { root.save-settings(); } }
+                                spacing: 14px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 20px;
+                                        background: root.route-text != "" ? T.success-subtle : T.warning-subtle;
+                                        Icon { d: root.route-text != "" ? I.check : I.alert; tint: root.route-text != "" ? T.success : T.warning; }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    horizontal-stretch: 1;
+                                    Text { text: root.route-text != "" ? "Conectado" : (root.busy ? "Conectando…" : (root.conn-saved.user == "" ? "Sin configurar" : "Sin conexión")); color: T.text-primary; font-size: T.value; font-weight: 600; }
+                                    Note { text: root.route-text != "" ? root.conn-saved.user + " · por " + root.route-text : (root.conn-saved.user == "" ? "Escribe los datos de tu servidor una sola vez." : "Revisa los datos o vuelve a intentarlo."); }
+                                }
                             }
-                            Field {
+                            if !root.show-connection: HorizontalLayout {
+                                spacing: 12px;
+                                SecondaryButton { text: "Editar"; clicked => { root.edit-connection = true; } }
+                                SecondaryButton { text: root.busy ? "Probando…" : "Probar"; enabled: !root.busy; clicked => { root.refresh(); } }
+                            }
+                            if root.show-connection: Line { }
+                            if root.show-connection: Field {
+                                label: "Dirección de Tailscale (recomendada)";
+                                placeholder: "100.x.x.x";
+                                hint: "Sirve en casa y fuera, con Tailscale activo en este dispositivo.";
+                                error: root.settings-field == 1 ? root.settings-message : "";
+                                value <=> root.cfg-tailscale;
+                                edited => { root.settings-field = 0; }
+                                accepted => { root.save-settings(); }
+                            }
+                            if root.show-connection: Field {
+                                label: "Dirección en el Wi-Fi de casa (opcional)";
+                                placeholder: "192.168.x.x";
+                                error: root.settings-field == 2 ? root.settings-message : "";
+                                value <=> root.cfg-host;
+                                edited => { root.settings-field = 0; }
+                                accepted => { root.save-settings(); }
+                            }
+                            if root.show-connection: HorizontalLayout {
+                                spacing: 12px;
+                                Field { label: "Usuario"; placeholder: "usuario"; error: root.settings-field == 4 ? root.settings-message : ""; value <=> root.cfg-user; edited => { root.settings-field = 0; } accepted => { root.save-settings(); } }
+                                Field { width: 110px; label: "Puerto"; placeholder: "2222"; input-type: InputType.number; error: root.settings-field == 3 ? root.settings-message : ""; value <=> root.cfg-port; edited => { root.settings-field = 0; } accepted => { root.save-settings(); } }
+                            }
+                            if root.show-connection: Field {
                                 label: "Huella del servidor";
                                 placeholder: "SHA256:…";
-                                hint: "Obligatoria: la app rechaza cualquier otro servidor. Para verla, en el servidor: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub";
-                                value <=> root.cfg-fingerprint; accepted => { root.save-settings(); }
+                                hint: "Identifica a tu servidor: la app rechaza cualquier otro. Puedes pegar la línea completa.";
+                                error: root.settings-field == 5 ? root.settings-message : "";
+                                value <=> root.cfg-fingerprint;
+                                edited => { root.settings-field = 0; }
+                                accepted => { root.save-settings(); }
                             }
-                            if root.settings-message != "": Note { text: root.settings-message; color: T.danger; }
-                            PrimaryButton { text: "Guardar y conectar"; enabled: !root.busy; clicked => { root.save-settings(); } }
+                            if root.show-connection: SecondaryButton { text: "Copiar orden para ver la huella"; clicked => { root.copy("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"); } }
+                            if root.settings-field == 6: Note { text: root.settings-message; color: T.danger; }
+                            if root.show-connection: Line { }
+                            if root.show-connection: HorizontalLayout {
+                                spacing: 12px;
+                                if root.conn-saved.user != "" && (root.conn-dirty || root.edit-connection): SecondaryButton { text: root.conn-dirty ? "Descartar" : "Cerrar"; clicked => { root.discard-connection(); } }
+                                PrimaryButton { text: root.busy ? "Conectando…" : (root.conn-saved.user == "" ? "Guardar y conectar" : (root.conn-dirty ? "Guardar" : "Conectar")); enabled: !root.busy; clicked => { root.save-settings(); } }
+                            }
                         }
                     }
+
+                    if root.route-text == "" && !root.busy && root.conn-saved.user != "" && root.steps.length > 0: Overline { text: "QUÉ FALTA"; }
+                    if root.route-text == "" && !root.busy && root.conn-saved.user != "" && root.steps.length > 0: StepList { steps: root.steps; }
 
                     Overline { text: "CLAVE DE ESTE DISPOSITIVO"; }
                     Card {
                         VerticalLayout {
                             padding: 16px;
                             spacing: 12px;
-                            Note { text: "La privada nunca sale de aquí. La pública se agrega una vez a ~/.ssh/authorized_keys del usuario en el servidor."; }
-                            if root.public-key != "": TextEdit { text: root.public-key; read-only: true; wrap: word-wrap; font-size: T.label; height: 96px; }
+                            Note { text: root.route-text != "" ? "El servidor ya reconoce este dispositivo. La clave privada nunca sale de aquí." : "Agrega esta clave pública una vez a ~/.ssh/authorized_keys del usuario en el servidor. La privada nunca sale de aquí."; }
+                            if root.public-key != "": Rectangle {
+                                height: 44px;
+                                background: T.inset;
+                                border-radius: T.r-m;
+                                Text { x: 14px; width: parent.width - 28px; text: root.public-key; color: T.text-secondary; font-size: T.label; overflow: elide; vertical-alignment: center; }
+                            }
                             if root.public-key == "": PrimaryButton { text: "Generar clave"; clicked => { root.generate-key(); } }
                             if root.public-key != "": HorizontalLayout {
                                 spacing: 12px;
-                                SecondaryButton { text: "Copiar"; clicked => { root.copy(root.public-key); } }
+                                SecondaryButton { text: "Copiar clave"; clicked => { root.copy(root.public-key); } }
                                 if root.can-share: SecondaryButton { text: "Enviar…"; clicked => { root.share-key(); } }
                             }
                         }
                     }
-
-                    if root.steps.length > 0: Overline { text: "DIAGNÓSTICO"; }
-                    if root.steps.length > 0: StepList { steps: root.steps; }
 
                     Text { text: "Holos Server Desk " + root.app-version; color: T.text-tertiary; font-size: T.label; horizontal-alignment: center; }
                 }
@@ -663,7 +763,7 @@ export component MainWindow inherits Window {
                     NavTab { text: "Inicio"; icon: I.home; active: root.tab == 0; clicked => { root.tab = 0; } }
                     NavTab { text: "Historial"; icon: I.list; active: root.tab == 1; clicked => { root.tab = 1; } }
                     NavTab { text: "Horario"; icon: I.clock; active: root.tab == 2; dot: root.has-data && root.dirty; clicked => { root.tab = 2; } }
-                    NavTab { text: "Ajustes"; icon: I.sliders; active: root.tab == 3; clicked => { root.tab = 3; } }
+                    NavTab { text: "Ajustes"; icon: I.sliders; active: root.tab == 3; dot: root.conn-saved.user != "" && root.conn-dirty; clicked => { root.tab = 3; } }
                 }
                 Line { y: 0px; }
             }

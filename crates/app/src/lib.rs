@@ -146,7 +146,7 @@ fn show_status(ui: &MainWindow, status: &BackupStatus, route: String) {
     ui.set_estimate_full(full.into());
     ui.set_fits_plain(view.fits[0]);
     ui.set_fits_full(view.fits[1]);
-    ui.set_updated_text("Actualizado hace un momento".into());
+    ui.set_updated_text("hace un momento".into());
     ui.set_snapshots(ModelRc::new(VecModel::from(rows)));
     // Lo que se esté editando en Horario no se pisa al actualizar.
     let editing = ui.get_has_data() && ui.get_dirty();
@@ -163,7 +163,7 @@ fn show_failure(ui: &MainWindow, d: &Diagnosis) {
     set_steps(ui, d);
     ui.set_route_text("".into());
     if ui.get_has_data() {
-        ui.set_offline_text(format!("{}. Se muestran los últimos datos leídos.", d.headline).into());
+        ui.set_offline_text(format!("{}. Se muestran los últimos datos, leídos", d.headline).into());
         return;
     }
     ui.set_tone(1);
@@ -191,30 +191,62 @@ fn ensure_device_key(dir: &Path) -> anyhow::Result<String> {
     }
     std::fs::create_dir_all(dir)?;
     let key = keygen::generate("holos-server-desk")?;
-    std::fs::write(&path, &key.private_openssh)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(&path)?, key.private_openssh.as_bytes())?;
     Ok(key.public_openssh)
 }
 
-fn save_settings(dir: &Path, host: &str, tailscale: &str, port: &str, user: &str, fingerprint: &str) -> anyhow::Result<()> {
+/// Valida lo escrito en Ajustes. El error lleva el número de campo que se marca en la pantalla (`settings-field`).
+fn parse_settings(host: &str, tailscale: &str, port: &str, user: &str, fingerprint: &str) -> Result<ServerConfig, (i32, &'static str)> {
     let (host, tailscale, user) = (host.trim(), tailscale.trim(), user.trim());
-    anyhow::ensure!(!host.is_empty() || !tailscale.is_empty(), "Indica la dirección de Tailscale o la del Wi-Fi de casa.");
-    anyhow::ensure!(!user.is_empty(), "Indica el usuario.");
-    let fingerprint = clean_fingerprint(fingerprint)
-        .ok_or_else(|| anyhow::anyhow!("La huella del servidor es obligatoria: SHA256: y 43 caracteres."))?;
-    let port: u16 = port.trim().parse().map_err(|_| anyhow::anyhow!("Puerto no válido."))?;
-    let key_path = key_path(dir);
-    if !key_path.is_file() {
-        ensure_device_key(dir)?;
+    let address = |a: &str| a.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
+    if host.is_empty() && tailscale.is_empty() {
+        return Err((1, "Escribe esta dirección o la del Wi-Fi de casa."));
     }
-    ServerConfig {
+    if !address(tailscale) {
+        return Err((1, "Solo la dirección, sin espacios ni «http://»."));
+    }
+    if !address(host) {
+        return Err((2, "Solo la dirección, sin espacios ni «http://»."));
+    }
+    if user.is_empty() {
+        return Err((4, "Escribe el usuario."));
+    }
+    let port = port.trim().parse().ok().filter(|p| *p > 0).ok_or((3, "No válido."))?;
+    let fingerprint = clean_fingerprint(fingerprint).ok_or((5, "Debe ser SHA256: seguido de 43 caracteres."))?;
+    Ok(ServerConfig {
         host: host.into(),
         tailscale_host: (!tailscale.is_empty()).then(|| tailscale.to_string()),
         port,
         user: user.into(),
-        key_path,
+        key_path: PathBuf::new(),
         host_fingerprint: Some(fingerprint),
+    })
+}
+
+fn save_settings(dir: &Path, mut config: ServerConfig) -> anyhow::Result<()> {
+    config.key_path = key_path(dir);
+    if !config.key_path.is_file() {
+        ensure_device_key(dir)?;
     }
-    .save(&dir.join(CONFIG_FILE))
+    config.save(&dir.join(CONFIG_FILE))
+}
+
+fn show_connection(ui: &MainWindow, cfg: ServerConfig) {
+    ui.set_cfg_host(cfg.host.into());
+    ui.set_cfg_tailscale(cfg.tailscale_host.unwrap_or_default().into());
+    ui.set_cfg_port(cfg.port.to_string().into());
+    ui.set_cfg_user(cfg.user.into());
+    ui.set_cfg_fingerprint(cfg.host_fingerprint.unwrap_or_default().into());
+    ui.invoke_connection_saved();
+}
+
+fn settings_error(ui: &MainWindow, field: i32, message: &str) {
+    ui.set_settings_message(message.into());
+    ui.set_settings_field(field);
 }
 
 /// `config_dir`: carpeta privada de la app (configuración y clave del dispositivo).
@@ -228,13 +260,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
     }
 
     match ServerConfig::load(&config_path) {
-        Ok(cfg) => {
-            ui.set_cfg_host(cfg.host.into());
-            ui.set_cfg_tailscale(cfg.tailscale_host.unwrap_or_default().into());
-            ui.set_cfg_port(cfg.port.to_string().into());
-            ui.set_cfg_user(cfg.user.into());
-            ui.set_cfg_fingerprint(cfg.host_fingerprint.unwrap_or_default().into());
-        }
+        Ok(cfg) => show_connection(&ui, cfg),
         Err(_) => {
             ui.set_cfg_port("2222".into());
             ui.set_cfg_user("".into());
@@ -331,7 +357,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             let age = LAST.with_borrow(|l| l.as_ref().map(|(_, at)| at.elapsed()));
             if let Some(age) = age {
-                ui.set_updated_text(format!("Actualizado {}", ago(age.as_secs() as i64)).into());
+                ui.set_updated_text(ago(age.as_secs() as i64).into());
             }
             let due = tried.get().elapsed() >= IDLE_REFRESH && age.is_none_or(|a| a >= IDLE_REFRESH);
             if !ON_ANDROID && due && path.is_file() {
@@ -349,9 +375,8 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                 match ensure_device_key(&dir) {
                     Ok(line) => {
                         ui.set_public_key(line.into());
-                        ui.set_settings_message("".into());
                     }
-                    Err(e) => ui.set_settings_message(format!("{e:#}").into()),
+                    Err(e) => toast(&ui, &format!("{e:#}"), true),
                 }
             }
         });
@@ -362,17 +387,21 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         let refresh = refresh.clone();
         ui.on_save_settings(move || {
             let Some(ui) = weak.upgrade() else { return };
-            let saved = save_settings(
-                &dir,
+            let config = match parse_settings(
                 &ui.get_cfg_host(),
                 &ui.get_cfg_tailscale(),
                 &ui.get_cfg_port(),
                 &ui.get_cfg_user(),
                 &ui.get_cfg_fingerprint(),
-            );
+            ) {
+                Ok(config) => config,
+                Err((field, message)) => return settings_error(&ui, field, message),
+            };
+            let saved = save_settings(&dir, config.clone());
             match saved {
                 Ok(()) => {
-                    ui.set_settings_message("".into());
+                    ui.set_settings_field(0);
+                    show_connection(&ui, config);
                     if let Ok(text) = std::fs::read_to_string(key_path(&dir)) {
                         if let Ok(line) = keygen::public_line(&text) {
                             ui.set_public_key(line.into());
@@ -381,7 +410,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                     ui.set_tab(0);
                     refresh();
                 }
-                Err(e) => ui.set_settings_message(format!("{e:#}").into()),
+                Err(e) => settings_error(&ui, 6, &format!("{e:#}")),
             }
         });
     }
@@ -456,7 +485,7 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
     let ui = MainWindow::new()?;
     ui.on_describe_form(|form| describe(&from_form(&form)).into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    let scenes: [(&str, fn(&MainWindow)); 17] = [
+    let scenes: [(&str, fn(&MainWindow)); 21] = [
         ("00-conectando", |ui| ui.set_busy(true)),
         ("01-sin-conexion", |ui| {
             ui.set_busy(false);
@@ -490,6 +519,14 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
         }),
         ("11-ajustes", |ui| {
             ui.set_toast("".into());
+            show_connection(ui, ServerConfig {
+                host: "192.168.1.20".into(),
+                tailscale_host: Some("100.64.0.10".into()),
+                port: 2222,
+                user: "usuario".into(),
+                key_path: PathBuf::new(),
+                host_fingerprint: Some("SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".into()),
+            });
             ui.set_public_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEjemploEjemploEjemploEjemploEjemploEjemplo holos-server-desk".into());
             ui.set_tab(3);
         }),
@@ -506,7 +543,7 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
         ("14-datos-viejos", |ui| {
             ui.set_confirm_run(false);
             show(ui, &[]);
-            ui.set_updated_text("Actualizado hace 12 min".into());
+            ui.set_updated_text("hace 12 min".into());
             show_failure(ui, &diagnose(true, true, &Err("No se pudo conectar".into())));
         }),
         ("15-huella", |ui| {
@@ -517,7 +554,26 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
             ui.set_update_visible(true);
             ui.set_update_text("Versión 0.1.11\n• feat: ejemplo de novedad de la versión".into());
         }),
-        ("16-ancha", |ui| {
+        ("16-ajustes-sin-conexion", |ui| {
+            ui.set_update_visible(false);
+            ui.set_tab(3);
+        }),
+        ("17-ajustes-error", |ui| {
+            show(ui, &[]);
+            ui.set_cfg_fingerprint("SHA256:corta".into());
+            settings_error(ui, 5, "Debe ser SHA256: seguido de 43 caracteres.");
+        }),
+        ("18-ajustes-nuevo", |ui| {
+            ui.set_route_text("".into());
+            show_connection(ui, ServerConfig { host: "".into(), tailscale_host: None, port: 2222, user: "".into(), key_path: PathBuf::new(), host_fingerprint: None });
+            ui.set_public_key("".into());
+            ui.set_settings_field(0);
+        }),
+        ("19-horario-pausa", |ui| {
+            show(ui, &[("PAUSADO=no", "PAUSADO=si")]);
+            ui.set_tab(2);
+        }),
+        ("20-ancha", |ui| {
             show(ui, &[]);
             ui.set_confirm_delete("".into());
             ui.set_tab(1);
@@ -651,4 +707,24 @@ pub extern "C" fn _ZNSt6__ndk113__hash_memoryEPKvm(ptr: *const u8, len: usize) -
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valida_los_ajustes_campo_a_campo() {
+        let fp = format!("SHA256:{}", "a".repeat(43));
+        let field = |h, t, p, u, f| parse_settings(h, t, p, u, f).err().map(|e| e.0);
+        assert_eq!(field("", " ", "22", "u", &fp), Some(1));
+        assert_eq!(field("", "http://x", "22", "u", &fp), Some(1));
+        assert_eq!(field("a b", "", "22", "u", &fp), Some(2));
+        assert_eq!(field("h", "", "0", "u", &fp), Some(3));
+        assert_eq!(field("h", "", "70000", "u", &fp), Some(3));
+        assert_eq!(field("h", "", "22", " ", &fp), Some(4));
+        assert_eq!(field("h", "", "22", "u", "SHA256:x"), Some(5));
+        let ok = parse_settings(" h ", "", " 2222 ", "u", &format!("256 {fp} root (ED25519)")).unwrap();
+        assert_eq!((ok.host.as_str(), ok.tailscale_host, ok.port, ok.host_fingerprint), ("h", None, 2222, Some(fp)));
+    }
 }

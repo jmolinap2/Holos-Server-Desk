@@ -198,14 +198,40 @@ export component SecondaryButton inherits Rectangle {
 export component Field inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
+    in property <string> error;
     in property <string> placeholder;
     in property <InputType> input-type: InputType.text;
     in-out property <string> value;
     callback accepted();
+    callback edited();
     spacing: 6px;
+    alignment: start;
     Text { text: root.label; color: T.text-secondary; font-size: T.label; font-weight: 500; }
-    LineEdit { text <=> root.value; accepted => { root.accepted(); } placeholder-text: root.placeholder; input-type: root.input-type; height: 44px; min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; }
-    if root.hint != "": Text { text: root.hint; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+    Rectangle {
+        height: 48px;
+        border-radius: T.r-m;
+        background: T.inset;
+        clip: true;
+        // El borde propio del LineEdit queda fuera del recorte: el visible es el de abajo
+        input := LineEdit {
+            x: -2px;
+            y: -2px;
+            width: parent.width + 4px;
+            height: parent.height + 4px;
+            text <=> root.value;
+            placeholder-text: root.placeholder;
+            input-type: root.input-type;
+            font-size: 15px;
+            accepted => { root.accepted(); }
+            edited => { root.edited(); }
+        }
+        Rectangle {
+            border-radius: T.r-m;
+            border-width: input.has-focus ? 2px : 1px;
+            border-color: root.error != "" ? T.danger : (input.has-focus ? T.accent-text : T.border-strong);
+        }
+    }
+    if root.error != "" || root.hint != "": Text { text: root.error != "" ? root.error : root.hint; color: root.error != "" ? T.danger : T.text-tertiary; font-size: T.label; wrap: word-wrap; min-width: 0px; }
 }
 
 export component Toggle inherits Rectangle {
