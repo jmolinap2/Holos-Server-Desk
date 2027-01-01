@@ -257,7 +257,7 @@ pub fn when(epoch: i64, offset: i64, now: i64) -> String {
     }
 }
 
-fn span(seconds: i64) -> String {
+pub(crate) fn span(seconds: i64) -> String {
     let plural = |n: i64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     match seconds {
         s if s < 3600 => format!("{} min", (s / 60).max(1)),

@@ -1,4 +1,5 @@
 //! Holos Server Desk: ver y gestionar los respaldos de la laptop servidor (escritorio y Android).
+mod mejoras;
 mod update;
 mod viewmodel;
 
@@ -6,6 +7,7 @@ use holos_server_core::{
     config::ServerConfig,
     control::{execute, restore_test_command, Action},
     keygen,
+    medicion::{read_measurement, Measurement, INSTALL_COMMAND, NOT_INSTALLED},
     ssh::Ssh,
     status::{read_status, BackupStatus, Images, Settings},
 };
@@ -62,6 +64,63 @@ async fn session(config_path: &Path, action: Option<&Action>) -> anyhow::Result<
     let route = ssh.route.clone();
     let _ = ssh.close().await;
     Ok((result?, route))
+}
+
+/// La medición va en su propia sesión: solo se pide al mirar la pestaña Mejoras.
+async fn measurement_session(config_path: &Path) -> anyhow::Result<Measurement> {
+    let ssh = Ssh::connect(&ServerConfig::load(config_path)?).await?;
+    let result = read_measurement(&ssh).await;
+    let _ = ssh.close().await;
+    result
+}
+
+fn show_measurement(ui: &MainWindow, measurement: &Measurement) {
+    let report = mejoras::build(measurement);
+    let cards: Vec<ServiceCard> = report
+        .cards
+        .iter()
+        .map(|c| {
+            let metrics: Vec<Metric> = c
+                .metrics
+                .iter()
+                .map(|m| Metric {
+                    label: m.label.clone().into(),
+                    before: m.before.clone().into(),
+                    after: m.after.clone().into(),
+                    delta: m.delta.clone().into(),
+                    trend: m.trend as i32,
+                })
+                .collect();
+            ServiceCard {
+                name: c.name.clone().into(),
+                versions: c.versions.clone().into(),
+                note: c.note.clone().into(),
+                metrics: ModelRc::new(VecModel::from(metrics)),
+            }
+        })
+        .collect();
+    ui.set_m_report(mejoras::as_text(&report).into());
+    ui.set_m_headline(report.headline.into());
+    ui.set_m_detail(report.detail.into());
+    ui.set_m_warning(report.warning.into());
+    ui.set_m_cards(ModelRc::new(VecModel::from(cards)));
+    ui.set_m_message("".into());
+    ui.set_m_state(1);
+}
+
+fn clear_measurement(ui: &MainWindow, state: i32) {
+    ui.set_m_cards(ModelRc::default());
+    ui.set_m_report("".into());
+    ui.set_m_message("".into());
+    ui.set_m_state(state);
+}
+
+/// Sin instalar se explica cómo; cualquier otro fallo se avisa y se conserva lo que ya se había leído.
+fn show_measurement_error(ui: &MainWindow, error: &str) {
+    if error.contains(NOT_INSTALLED) {
+        return clear_measurement(ui, 2);
+    }
+    ui.set_m_message(error.into());
 }
 
 fn to_form(s: &Settings) -> ScheduleForm {
@@ -266,7 +325,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         Err(_) => {
             ui.set_cfg_port("2222".into());
             ui.set_cfg_user("".into());
-            ui.set_tab(3);
+            ui.set_tab(4);
         }
     }
     if let Ok(text) = std::fs::read_to_string(key_path(&config_dir)) {
@@ -348,6 +407,36 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
         });
     }
     ui.on_refresh(refresh.clone());
+    ui.set_m_install_command(INSTALL_COMMAND.into());
+    {
+        let weak = ui.as_weak();
+        let runtime = runtime.clone();
+        let path = config_path.clone();
+        let dir = config_dir.clone();
+        ui.on_load_measurement(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_m_loading() {
+                return;
+            }
+            ui.set_m_loading(true);
+            let (weak, path, dir) = (weak.clone(), path.clone(), dir.clone());
+            runtime.spawn(async move {
+                let result = measurement_session(&path).await.map_err(|e| {
+                    let message = format!("{e:#}");
+                    let d = diagnose(ServerConfig::load(&path).is_ok(), key_path(&dir).exists(), &Err(message.clone()));
+                    // Si falta configurar, autorizar o alcanzar el servidor, el mismo aviso que en Inicio.
+                    if d.action == 0 { message } else { format!("{}. {}", d.headline, d.help) }
+                });
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_m_loading(false);
+                    match result {
+                        Ok(measurement) => show_measurement(&ui, &measurement),
+                        Err(error) => show_measurement_error(&ui, &error),
+                    }
+                });
+            });
+        });
+    }
     // Antigüedad de los datos a la vista y, en escritorio, consulta periódica.
     let clock = slint::Timer::default();
     {
@@ -410,6 +499,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                 Ok(()) => {
                     ui.set_settings_field(0);
                     show_connection(&ui, config);
+                    clear_measurement(&ui, 0); // puede ser otro servidor
                     if let Ok(text) = std::fs::read_to_string(key_path(&dir)) {
                         if let Ok(line) = keygen::public_line(&text) {
                             ui.set_public_key(line.into());
@@ -486,6 +576,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
 /// Dibuja cada pantalla con datos de ejemplo y la entrega como RGBA (para revisar el diseño sin servidor).
 #[cfg(feature = "capturas")]
 pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), slint::PlatformError> {
+    use holos_server_core::medicion::{parse_report, SAMPLE as MEASURED};
     use holos_server_core::status::{parse_status, SAMPLE};
     fn show(ui: &MainWindow, changes: &[(&str, &str)]) {
         let text = changes.iter().fold(SAMPLE.to_string(), |t, (a, b)| t.replace(a, b));
@@ -494,7 +585,7 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
     let ui = MainWindow::new()?;
     ui.on_describe_form(|form| describe(&from_form(&form)).into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    let scenes: [(&str, fn(&MainWindow)); 23] = [
+    let scenes: [(&str, fn(&MainWindow)); 26] = [
         ("00-conectando", |ui| ui.set_busy(true)),
         ("01-sin-conexion", |ui| {
             ui.set_busy(false);
@@ -537,7 +628,7 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
                 host_fingerprint: Some("SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".into()),
             });
             ui.set_public_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEjemploEjemploEjemploEjemploEjemploEjemplo holos-server-desk".into());
-            ui.set_tab(3);
+            ui.set_tab(4);
         }),
         ("12-con-avisos", |ui| {
             ui.set_form(ui.get_saved());
@@ -565,7 +656,7 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
         }),
         ("16-ajustes-sin-conexion", |ui| {
             ui.set_update_visible(false);
-            ui.set_tab(3);
+            ui.set_tab(4);
         }),
         ("17-ajustes-error", |ui| {
             show(ui, &[]);
@@ -588,12 +679,28 @@ pub fn captures(save: impl Fn(&str, u32, u32, &[u8]) + 'static) -> Result<(), sl
             ui.set_settings_field(0);
             ui.set_can_update(true);
             show_update(ui, None);
-            ui.set_tab(3);
+            ui.set_tab(4);
         }),
         ("22-app-nueva", |ui| {
             let found = update::parse_manifest(r#"{"versionCode":9,"versionName":"0.1.13","apkUrl":"a.apk","sha256":"0000000000000000000000000000000000000000000000000000000000000000","notes":"• feat: ejemplo de novedad"}"#);
             show_update(ui, Some(&found.expect("ejemplo")));
         }),
+        ("23-mejoras", |ui| {
+            show(ui, &[]);
+            ui.set_m_install_command(INSTALL_COMMAND.into());
+            show_measurement(ui, &parse_report(MEASURED).expect("ejemplo"));
+            ui.set_tab(3);
+        }),
+        ("24-mejoras-midiendo", |ui| {
+            let mut measurement = parse_report(MEASURED).expect("ejemplo");
+            measurement.images.retain(|i| i.version != "b59b110");
+            measurement.last = measurement.since + 7200;
+            measurement.now = measurement.last;
+            let last = measurement.last;
+            measurement.images.iter_mut().for_each(|i| i.last = last);
+            show_measurement(ui, &measurement);
+        }),
+        ("25-mejoras-sin-instalar", |ui| show_measurement_error(ui, NOT_INSTALLED)),
         ("20-ancha", |ui| {
             show(ui, &[]);
             ui.set_confirm_delete("".into());

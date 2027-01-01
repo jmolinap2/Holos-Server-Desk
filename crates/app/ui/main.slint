@@ -1,5 +1,7 @@
 import { ScrollView, Spinner } from "std-widgets.slint";
 import { T, I, StepRow, Icon, Line, FocusTarget, Card, Overline, Note, Pill, PrimaryButton, SecondaryButton, Field, Toggle, Segmented, TimePart, Counter, Bar, StepList, NavTab } from "widgets.slint";
+import { MejorasView, ServiceCard } from "mejoras.slint";
+export { ServiceCard, Metric } from "mejoras.slint";
 
 export struct SnapshotRow {
     name: string,
@@ -65,7 +67,7 @@ export component MainWindow inherits Window {
     in property <length> inset-bottom: 0px;
     property <length> side: Math.max(16px, (root.width - 600px) / 2);
 
-    // 0 = Inicio, 1 = Historial, 2 = Horario, 3 = Ajustes
+    // 0 = Inicio, 1 = Historial, 2 = Horario, 3 = Mejoras, 4 = Ajustes
     in-out property <int> tab: 0;
     in property <bool> busy: false;
     in property <bool> has-data: false;
@@ -97,6 +99,19 @@ export component MainWindow inherits Window {
     in property <string> estimate-full: "";
     in property <bool> fits-plain: true;
     in property <bool> fits-full: true;
+
+    // Mejoras: lo medido en el servidor. m-state: 0 = sin datos, 1 = con datos, 2 = sin instalar
+    in property <int> m-state: 0;
+    in property <bool> m-loading: false;
+    in property <string> m-message;
+    in property <string> m-headline;
+    in property <string> m-detail;
+    in property <string> m-warning;
+    in property <string> m-report;
+    in property <string> m-install-command;
+    in property <[ServiceCard]> m-cards;
+    callback load-measurement();
+    property <bool> refreshing: root.busy || (root.tab == 3 && root.m-loading);
 
     // Horario: `saved` es lo que tiene el servidor; `form`, lo que se está editando
     in property <ScheduleForm> saved;
@@ -191,19 +206,28 @@ export component MainWindow inherits Window {
         if (root.tab != 0) { root.tab = 0; return true; }
         return false;
     }
-    changed tab => { keys.focus(); }
+    changed tab => {
+        keys.focus();
+        // La medición se lee al abrir su pestaña: no gasta datos si no se mira.
+        if (root.tab == 3) { root.load-measurement(); }
+    }
+    function reload() {
+        root.refresh();
+        if (root.tab == 3) { root.load-measurement(); }
+    }
     // Al cerrarse el formulario desaparece el campo con el foco
     changed show-connection => { if (!root.show-connection) { keys.focus(); } }
     forward-focus: keys;
 
     keys := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.F5) { root.refresh(); return accept; }
+            if (event.text == Key.F5) { root.reload(); return accept; }
             if (event.text == Key.Escape || event.text == Key.Back) { return root.back() ? accept : reject; }
             if (event.modifiers.control && event.text == "1") { root.tab = 0; return accept; }
             if (event.modifiers.control && event.text == "2") { root.tab = 1; return accept; }
             if (event.modifiers.control && event.text == "3") { root.tab = 2; return accept; }
             if (event.modifiers.control && event.text == "4") { root.tab = 3; return accept; }
+            if (event.modifiers.control && event.text == "5") { root.tab = 4; return accept; }
             return reject;
         }
 
@@ -224,7 +248,7 @@ export component MainWindow inherits Window {
                         spacing: 2px;
                         horizontal-stretch: 1;
                         Text {
-                            text: root.tab == 3 ? "Ajustes" : (root.tab == 2 ? "Horario" : (root.tab == 1 ? "Historial" : "Respaldos de Holos"));
+                            text: root.tab == 4 ? "Ajustes" : (root.tab == 3 ? "Mejoras" : (root.tab == 2 ? "Horario" : (root.tab == 1 ? "Historial" : "Respaldos de Holos")));
                             color: T.text-primary;
                             font-size: T.title;
                             font-weight: 600;
@@ -254,17 +278,17 @@ export component MainWindow inherits Window {
                         Rectangle {
                             accessible-role: button;
                             accessible-label: "Actualizar";
-                            accessible-action-default => { root.refresh(); }
+                            accessible-action-default => { root.reload(); }
                             width: 44px;
                             height: 44px;
                             border-radius: T.r-m;
                             border-width: 1px;
                             border-color: T.border-strong;
                             background: refresh-touch.pressed ? T.raised : transparent;
-                            if root.busy: Spinner { width: 22px; height: 22px; indeterminate: true; }
-                            if !root.busy: Icon { d: I.refresh; size: 20px; }
-                            FocusTarget { enabled: !root.busy; activated => { root.refresh(); } }
-                            refresh-touch := TouchArea { enabled: !root.busy; mouse-cursor: pointer; clicked => { root.refresh(); } }
+                            if root.refreshing: Spinner { width: 22px; height: 22px; indeterminate: true; }
+                            if !root.refreshing: Icon { d: I.refresh; size: 20px; }
+                            FocusTarget { enabled: !root.refreshing; activated => { root.reload(); } }
+                            refresh-touch := TouchArea { enabled: !root.refreshing; mouse-cursor: pointer; clicked => { root.reload(); } }
                         }
                     }
                 }
@@ -361,7 +385,7 @@ export component MainWindow inherits Window {
                             }
                             if root.action-kind == 2 && !root.busy: PrimaryButton {
                                 text: "Abrir ajustes de conexión";
-                                clicked => { root.tab = 3; }
+                                clicked => { root.tab = 4; }
                             }
                             if root.action-kind != 0 && !root.busy: SecondaryButton { text: "Reintentar"; clicked => { root.refresh(); } }
 
@@ -630,8 +654,26 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // ── Ajustes ──
+                // ── Mejoras ──
                 if root.tab == 3: Page {
+                    side: root.side;
+                    MejorasView {
+                        state: root.m-state;
+                        loading: root.m-loading;
+                        message: root.m-message;
+                        headline: root.m-headline;
+                        detail: root.m-detail;
+                        warning: root.m-warning;
+                        report: root.m-report;
+                        install-command: root.m-install-command;
+                        cards: root.m-cards;
+                        copy(text) => { root.copy(text); }
+                        reload => { root.load-measurement(); }
+                    }
+                }
+
+                // ── Ajustes ──
+                if root.tab == 4: Page {
                     side: root.side;
 
                     Overline { text: "CONEXIÓN"; }
@@ -790,7 +832,8 @@ export component MainWindow inherits Window {
                     NavTab { text: "Inicio"; icon: I.home; active: root.tab == 0; clicked => { root.tab = 0; } }
                     NavTab { text: "Historial"; icon: I.list; active: root.tab == 1; clicked => { root.tab = 1; } }
                     NavTab { text: "Horario"; icon: I.clock; active: root.tab == 2; dot: root.has-data && root.dirty; clicked => { root.tab = 2; } }
-                    NavTab { text: "Ajustes"; icon: I.sliders; active: root.tab == 3; dot: root.conn-saved.user != "" && root.conn-dirty; clicked => { root.tab = 3; } }
+                    NavTab { text: "Mejoras"; icon: I.chart; active: root.tab == 3; clicked => { root.tab = 3; } }
+                    NavTab { text: "Ajustes"; icon: I.sliders; active: root.tab == 4; dot: root.conn-saved.user != "" && root.conn-dirty; clicked => { root.tab = 4; } }
                 }
                 Line { y: 0px; }
             }

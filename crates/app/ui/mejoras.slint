@@ -1,0 +1,126 @@
+// Pestaña Mejoras: lo que mide el servidor de cada servicio, versión anterior contra la actual.
+import { T, Card, Line, Note, SecondaryButton } from "widgets.slint";
+
+export struct Metric {
+    label: string,
+    before: string,
+    after: string,
+    delta: string,
+    // 0 = mejor, 1 = igual, 2 = peor, 3 = sin comparación
+    trend: int,
+}
+
+export struct ServiceCard {
+    name: string,
+    versions: string,
+    note: string,
+    metrics: [Metric],
+}
+
+component MetricRow inherits HorizontalLayout {
+    in property <Metric> data;
+    spacing: 8px;
+    Text { text: root.data.label; color: T.text-secondary; font-size: T.body-s; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; vertical-alignment: center; }
+    Text {
+        text: root.data.before == "" ? root.data.after : root.data.before + " → " + root.data.after;
+        color: T.text-primary;
+        font-size: T.body-s;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    Text {
+        width: 48px;
+        text: root.data.delta;
+        color: root.data.trend == 0 ? T.success : (root.data.trend == 2 ? T.danger : T.text-tertiary);
+        font-size: T.label;
+        font-weight: 600;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+export component MejorasView inherits VerticalLayout {
+    // 0 = sin datos, 1 = con datos, 2 = la medición no está instalada
+    in property <int> state;
+    in property <bool> loading;
+    in property <string> message;
+    in property <string> headline;
+    in property <string> detail;
+    in property <string> warning;
+    in property <string> report;
+    in property <string> install-command;
+    in property <[ServiceCard]> cards;
+    callback copy(string);
+    callback reload();
+    spacing: 12px;
+
+    if root.message != "": Card {
+        background: T.warning-subtle;
+        border-color: T.warning.with-alpha(0.4);
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            Note { text: root.message; color: T.warning; }
+            SecondaryButton { text: root.loading ? "Leyendo…" : "Reintentar"; enabled: !root.loading; clicked => { root.reload(); } }
+        }
+    }
+
+    if root.state == 0 && root.message == "": Card {
+        VerticalLayout {
+            padding: 24px;
+            Note { text: root.loading ? "Leyendo la medición del servidor…" : "Toca actualizar para leer la medición."; horizontal-alignment: center; }
+        }
+    }
+
+    if root.state == 2: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            Text { text: "La medición no está instalada"; color: T.text-primary; font-size: T.headline; font-weight: 600; wrap: word-wrap; }
+            Note { text: "Guarda la memoria, el peso de las imágenes, los errores y los reinicios de cada versión. Instálala antes del próximo pase para tener con qué comparar."; }
+            Note { text: "En el servidor, desde la carpeta de HolosCoreOps:"; }
+            Rectangle {
+                background: T.inset;
+                border-radius: T.r-m;
+                VerticalLayout {
+                    padding: 12px;
+                    Note { text: root.install-command; color: T.text-primary; }
+                }
+            }
+            SecondaryButton { text: "Copiar la orden"; clicked => { root.copy(root.install-command); } }
+        }
+    }
+
+    if root.state == 1: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            Text { text: root.headline; color: T.text-primary; font-size: T.value; font-weight: 600; wrap: word-wrap; }
+            Note { text: root.detail; }
+            if root.warning != "": Note { text: root.warning; color: T.warning; }
+        }
+    }
+
+    for service in root.cards: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: service.name; color: T.text-primary; font-size: T.body; font-weight: 600; horizontal-stretch: 1; }
+                Text { text: service.versions; color: T.text-tertiary; font-size: T.label; vertical-alignment: center; }
+            }
+            Line { }
+            for item in service.metrics: MetricRow { data: item; }
+            if service.note != "": Text { text: service.note; color: T.text-tertiary; font-size: T.label; wrap: word-wrap; }
+        }
+    }
+
+    if root.state == 1 && root.report != "": SecondaryButton { text: "Copiar el resumen"; clicked => { root.copy(root.report); } }
+    if root.state == 1: Text {
+        text: "En reposo: menos del 5 % de CPU y arrancado hace más de 10 minutos. En todas las cifras, menos es mejor; una diferencia menor al 5 % cuenta como igual.";
+        color: T.text-tertiary;
+        font-size: T.label;
+        wrap: word-wrap;
+    }
+}

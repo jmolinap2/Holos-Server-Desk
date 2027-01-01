@@ -83,7 +83,7 @@ pub struct BackupStatus {
     pub log: Vec<String>,
 }
 
-fn parse_offset(z: &str) -> Option<i64> {
+pub(crate) fn parse_offset(z: &str) -> Option<i64> {
     let (sign, digits) = if let Some(d) = z.strip_prefix('-') { (-1, d) } else { (1, z.strip_prefix('+')?) };
     let n: i64 = digits.parse().ok()?;
     Some(sign * (n / 100 * 3600 + n % 100 * 60))
