@@ -1,5 +1,5 @@
 // Pestaña Mejoras: lo que mide el servidor de cada servicio, versión anterior contra la actual.
-import { T, Card, Line, Note, SecondaryButton } from "widgets.slint";
+import { T, Card, Line, Note, SecondaryButton, Segmented } from "widgets.slint";
 
 export struct Metric {
     label: string,
@@ -50,8 +50,11 @@ export component MejorasView inherits VerticalLayout {
     in property <string> report;
     in property <string> install-command;
     in property <[ServiceCard]> cards;
+    // -1 = el servidor no tiene modos, 0 = lite, 1 = normal
+    in property <int> mode: -1;
     callback copy(string);
     callback reload();
+    callback set-mode(int);
     spacing: 12px;
 
     if root.message != "": Card {
@@ -98,6 +101,26 @@ export component MejorasView inherits VerticalLayout {
             Text { text: root.headline; color: T.text-primary; font-size: T.value; font-weight: 600; wrap: word-wrap; }
             Note { text: root.detail; }
             if root.warning != "": Note { text: root.warning; color: T.warning; }
+        }
+    }
+
+    if root.state == 1 && root.mode >= 0: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text { text: "Modo de medición"; color: T.text-primary; font-size: T.body; font-weight: 500; }
+            Segmented {
+                label: "Modo de medición";
+                options: ["Lite", "Normal"];
+                current: root.mode;
+                picked(i) => { if i != root.mode { root.set-mode(i); } }
+            }
+            Text {
+                text: root.loading ? "Leyendo el servidor…" : (root.mode == 0 ? "Media hora al día, a una hora al azar. Casi no gasta recursos." : "Cada 5 minutos, todo el día. Ve también los picos de memoria.");
+                color: T.text-tertiary;
+                font-size: T.label;
+                wrap: word-wrap;
+            }
         }
     }
 

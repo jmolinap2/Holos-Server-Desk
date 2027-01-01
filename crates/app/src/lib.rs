@@ -7,7 +7,7 @@ use holos_server_core::{
     config::ServerConfig,
     control::{execute, restore_test_command, Action},
     keygen,
-    medicion::{read_measurement, Measurement, INSTALL_COMMAND, NOT_INSTALLED},
+    medicion::{read_measurement, set_mode, Measurement, Mode, INSTALL_COMMAND, NOT_INSTALLED},
     ssh::Ssh,
     status::{read_status, BackupStatus, Images, Settings},
 };
@@ -66,10 +66,16 @@ async fn session(config_path: &Path, action: Option<&Action>) -> anyhow::Result<
     Ok((result?, route))
 }
 
-/// La medición va en su propia sesión: solo se pide al mirar la pestaña Mejoras.
-async fn measurement_session(config_path: &Path) -> anyhow::Result<Measurement> {
+/// La medición va en su propia sesión: solo se pide al mirar la pestaña Mejoras. Con `mode`, antes lo cambia.
+async fn measurement_session(config_path: &Path, mode: Option<Mode>) -> anyhow::Result<Measurement> {
     let ssh = Ssh::connect(&ServerConfig::load(config_path)?).await?;
-    let result = read_measurement(&ssh).await;
+    let result = async {
+        if let Some(mode) = mode {
+            set_mode(&ssh, mode).await?;
+        }
+        read_measurement(&ssh).await
+    }
+    .await;
     let _ = ssh.close().await;
     result
 }
@@ -105,10 +111,16 @@ fn show_measurement(ui: &MainWindow, measurement: &Measurement) {
     ui.set_m_warning(report.warning.into());
     ui.set_m_cards(ModelRc::new(VecModel::from(cards)));
     ui.set_m_message("".into());
+    ui.set_m_mode(match measurement.mode {
+        Some(Mode::Lite) => 0,
+        Some(Mode::Normal) => 1,
+        None => -1,
+    });
     ui.set_m_state(1);
 }
 
 fn clear_measurement(ui: &MainWindow, state: i32) {
+    ui.set_m_mode(-1);
     ui.set_m_cards(ModelRc::default());
     ui.set_m_report("".into());
     ui.set_m_message("".into());
@@ -408,12 +420,12 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
     }
     ui.on_refresh(refresh.clone());
     ui.set_m_install_command(INSTALL_COMMAND.into());
-    {
+    let measure = {
         let weak = ui.as_weak();
         let runtime = runtime.clone();
         let path = config_path.clone();
         let dir = config_dir.clone();
-        ui.on_load_measurement(move || {
+        move |mode: Option<Mode>| {
             let Some(ui) = weak.upgrade() else { return };
             if ui.get_m_loading() {
                 return;
@@ -421,7 +433,7 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
             ui.set_m_loading(true);
             let (weak, path, dir) = (weak.clone(), path.clone(), dir.clone());
             runtime.spawn(async move {
-                let result = measurement_session(&path).await.map_err(|e| {
+                let result = measurement_session(&path, mode).await.map_err(|e| {
                     let message = format!("{e:#}");
                     let d = diagnose(ServerConfig::load(&path).is_ok(), key_path(&dir).exists(), &Err(message.clone()));
                     // Si falta configurar, autorizar o alcanzar el servidor, el mismo aviso que en Inicio.
@@ -430,13 +442,23 @@ pub fn run(config_dir: PathBuf) -> Result<(), slint::PlatformError> {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_m_loading(false);
                     match result {
-                        Ok(measurement) => show_measurement(&ui, &measurement),
+                        Ok(measurement) => {
+                            show_measurement(&ui, &measurement);
+                            if let Some(mode) = mode {
+                                toast(&ui, &format!("Modo {} activado.", mode.word()), false);
+                            }
+                        }
                         Err(error) => show_measurement_error(&ui, &error),
                     }
                 });
             });
-        });
+        }
+    };
+    {
+        let measure = measure.clone();
+        ui.on_load_measurement(move || measure(None));
     }
+    ui.on_set_measurement_mode(move |i| measure(Some(if i == 1 { Mode::Normal } else { Mode::Lite })));
     // Antigüedad de los datos a la vista y, en escritorio, consulta periódica.
     let clock = slint::Timer::default();
     {

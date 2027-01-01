@@ -1,6 +1,6 @@
 //! Traduce la medición del servidor a las tarjetas de la pestaña Mejoras. Sin dependencias de Slint.
 use crate::viewmodel::{human_size, span, when};
-use holos_server_core::medicion::{Image, Measurement, Pair, MIN_REST_SAMPLES};
+use holos_server_core::medicion::{Image, Measurement, Mode, Pair, MIN_REST_SAMPLES};
 
 /// Hacia dónde fue una cifra. En todas, menos es mejor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +39,11 @@ pub struct Report {
 
 /// Por debajo de este porcentaje una diferencia es ruido de medición.
 const NOISE_PERCENT: u64 = 5;
-/// Reposo de la versión nueva (tres horas) antes de fiarse de la comparación.
+/// Cuánto pedir antes de fiarse: en lite, dos de sus medias horas; en normal, tres horas de reposo.
+const SETTLED_SAMPLES_LITE: u32 = 10;
 const SETTLED_SAMPLES: u32 = 36;
+/// Lo que dura la primera tanda de muestras en lite, en segundos.
+const FIRST_WINDOW: i64 = 25 * 60;
 
 /// Base 1000, como `docker images`.
 pub fn disk_size(bytes: u64) -> String {
@@ -169,6 +172,8 @@ fn total(pairs: &[Pair], pick: fn(&Image) -> Option<u64>, show: fn(u64) -> Strin
 
 pub fn build(m: &Measurement) -> Report {
     let pairs = m.pairs();
+    // Un servidor sin modos medía como normal.
+    let lite = m.mode == Some(Mode::Lite);
     let stopped = if m.clock_ok || m.last == 0 {
         String::new()
     } else {
@@ -177,7 +182,11 @@ pub fn build(m: &Measurement) -> Report {
     if pairs.is_empty() {
         return Report {
             headline: "Todavía no hay mediciones".into(),
-            detail: "La primera se toma al instalar y después cada 5 minutos.".into(),
+            detail: if lite {
+                "La primera se toma al instalar y después media hora al día.".into()
+            } else {
+                "La primera se toma al instalar y después cada 5 minutos.".into()
+            },
             warning: stopped,
             cards: Vec::new(),
         };
@@ -187,7 +196,7 @@ pub fn build(m: &Measurement) -> Report {
     let start = when(m.since, m.offset, m.now).replacen("Hoy", "hoy", 1).replacen("Ayer", "ayer", 1);
     let since = format!("Midiendo desde {start} ({}).", span(m.last - m.since));
     let (headline, detail) = if changed.is_empty() {
-        ("Midiendo lo que hay ahora".to_string(), format!("{since} Tras el próximo pase se comparará aquí."))
+        ("Midiendo lo que hay ahora".to_string(), format!("{since} Un pase nuevo aparece aquí en la siguiente medición."))
     } else {
         // Los servicios sin cambios suman lo mismo a los dos lados: el total es el de todo Holos.
         let memory = total(&pairs, |i| i.rest_memory, human_size);
@@ -197,11 +206,17 @@ pub fn build(m: &Measurement) -> Report {
             images.map_or_else(|| since.clone(), |t| format!("Imágenes cambiadas: {t}. {since}")),
         )
     };
+    let (enough, advice) = if lite {
+        (FIRST_WINDOW, "Espera a que termine la primera media hora de medición antes del pase.")
+    } else {
+        (86_400, "Deja medir al menos un día antes del pase, para tener con qué comparar.")
+    };
+    let settled = if lite { SETTLED_SAMPLES_LITE } else { SETTLED_SAMPLES };
     let warning = if !stopped.is_empty() {
         stopped
-    } else if changed.is_empty() && m.last - m.since < 86_400 {
-        "Deja medir al menos un día antes del pase, para tener con qué comparar.".into()
-    } else if changed.iter().any(|p| p.current.rest_samples < SETTLED_SAMPLES) {
+    } else if changed.is_empty() && m.last - m.since < enough {
+        advice.into()
+    } else if changed.iter().any(|p| p.current.rest_samples < settled) {
         "La versión nueva lleva poco medido: las cifras aún pueden moverse.".into()
     } else if changed.iter().any(|p| p.base.rest_samples < MIN_REST_SAMPLES) {
         "La versión anterior se midió muy poco: compara con cautela.".into()
@@ -262,10 +277,15 @@ mod tests {
     fn solo_la_version_de_partida() {
         let mut m = parse_report(SAMPLE).unwrap();
         m.images.retain(|i| i.version != "b59b110");
-        m.last = m.since + 3600;
+        m.last = m.since + 600;
         let r = build(&m);
         assert_eq!(r.headline, "Midiendo lo que hay ahora");
-        assert!(r.warning.starts_with("Deja medir al menos un día"), "{}", r.warning);
+        assert!(r.warning.starts_with("Espera a que termine la primera media hora"), "{}", r.warning);
+        m.last = m.since + FIRST_WINDOW;
+        assert_eq!(build(&m).warning, "");
+        // En normal (o con un servidor sin modos) se sigue pidiendo un día.
+        m.mode = None;
+        assert!(build(&m).warning.starts_with("Deja medir al menos un día"));
         assert!(r.cards.iter().all(|c| c.metrics.iter().all(|x| x.before.is_empty())));
         assert_eq!(r.cards[0].versions, "3ba22fa");
         assert!(r.detail.starts_with("Midiendo desde hoy · ") || r.detail.starts_with("Midiendo desde vie "), "{}", r.detail);

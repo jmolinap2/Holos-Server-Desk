@@ -10,8 +10,26 @@ pub const NOT_INSTALLED: &str = "El servidor no tiene instalada la medición";
 pub const OUTDATED: &str = "El script de medición del servidor es anterior a esta versión de la app";
 /// Se ejecuta en el servidor, desde la carpeta de HolosCoreOps.
 pub const INSTALL_COMMAND: &str = "sudo bash scripts/medicion/instalar.sh";
-/// Muestras en reposo (una cada 5 minutos) para tomar una versión como referencia: una hora.
-pub const MIN_REST_SAMPLES: u32 = 12;
+/// Muestras en reposo para tomar una versión como referencia. El servidor mide media hora al día (seis muestras,
+/// una cada 5 minutos) y tras un arranque las primeras no cuentan.
+pub const MIN_REST_SAMPLES: u32 = 4;
+
+/// Cada cuánto mide el servidor: `Lite`, media hora al día; `Normal`, cada 5 minutos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Lite,
+    Normal,
+}
+
+impl Mode {
+    /// Como lo escribe el script.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Lite => "lite",
+            Mode::Normal => "normal",
+        }
+    }
+}
 
 /// Lo medido de una versión (una imagen) de un servicio.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +60,8 @@ pub struct Measurement {
     pub offset: i64,
     /// Cron está tomando muestras.
     pub clock_ok: bool,
+    /// `None` si el script del servidor es anterior a los modos (medía como `Normal`).
+    pub mode: Option<Mode>,
     /// Primera y última muestra; 0 si todavía no hay ninguna.
     pub since: i64,
     pub last: i64,
@@ -66,7 +86,7 @@ fn rank(service: &str) -> usize {
 }
 
 impl Measurement {
-    /// Un par por servicio. La referencia es la primera versión con una hora de reposo medida (o la primera,
+    /// Un par por servicio. La referencia es la primera versión con reposo suficiente medido (o la primera,
     /// si ninguna la tiene); la actual, la que se vio más tarde.
     pub fn pairs(&self) -> Vec<Pair<'_>> {
         let mut names: Vec<&str> = self.images.iter().map(|i| i.service.as_str()).collect();
@@ -134,6 +154,7 @@ pub fn parse_report(text: &str) -> Result<Measurement> {
         now: num("AHORA")?,
         offset: map.get("ZONA").and_then(|z| parse_offset(z)).unwrap_or(0),
         clock_ok: map.get("RELOJ") == Some(&"si"),
+        mode: map.get("MODO").and_then(|v| [Mode::Lite, Mode::Normal].into_iter().find(|m| m.word() == *v)),
         since: num("DESDE")?,
         last: num("ULTIMA")?,
         images,
@@ -145,15 +166,29 @@ pub fn find_script(cron: &str) -> Option<String> {
     cron.split_whitespace().find(|t| t.ends_with("/holos-medir.sh") && safe_path(t)).map(str::to_string)
 }
 
-pub async fn read_measurement(ssh: &Ssh) -> Result<Measurement> {
+async fn installed_script(ssh: &Ssh) -> Result<String> {
     let cron = ssh.run_sudo("cat /etc/cron.d/holos-medicion").await?;
     let Some(script) = find_script(&cron.stdout) else { bail!(NOT_INSTALLED) };
+    Ok(script)
+}
+
+pub async fn set_mode(ssh: &Ssh, mode: Mode) -> Result<()> {
+    let script = installed_script(ssh).await?;
+    let out = ssh.run_sudo(&format!("{script} --modo {}", mode.word())).await?;
+    if out.exit_code != Some(0) {
+        bail!("El servidor no pudo cambiar el modo: {}", out.stderr.lines().last().unwrap_or("").trim());
+    }
+    Ok(())
+}
+
+pub async fn read_measurement(ssh: &Ssh) -> Result<Measurement> {
+    let script = installed_script(ssh).await?;
     parse_report(&ssh.run_sudo(&format!("{script} --informe")).await?.stdout)
 }
 
 /// Ejemplo con el formato de `--informe` (cifras inventadas), para las pruebas y las capturas de la app:
 /// la API y el Worker cambiaron de versión hace dos días; PostgreSQL no.
-pub const SAMPLE: &str = "PROTOCOLO=1\nAHORA=1798644070\nZONA=-0500\nDESDE=1798212070\nULTIMA=1798643900\nRELOJ=si\n\
+pub const SAMPLE: &str = "PROTOCOLO=1\nMODO=lite\nAHORA=1798644070\nZONA=-0500\nDESDE=1798212070\nULTIMA=1798643900\nRELOJ=si\n\
 IMAGEN=api|aaaaaaaaaaaa|3ba22fa|1798212070|1798470000|860|790|311427072|556793856|731000000|262000000||0|3\n\
 IMAGEN=api|bbbbbbbbbbbb|b59b110|1798470300|1798643900|578|540|251658240|503316480|459000000|171000000|12700000|0|0\n\
 IMAGEN=worker|cccccccccccc|3ba22fa|1798212070|1798470000|860|845|146800640|209715200|587000000|205000000||1|2\n\
@@ -168,6 +203,7 @@ mod tests {
     fn lee_el_informe_y_empareja() {
         let m = parse_report(SAMPLE).unwrap();
         assert_eq!((m.offset, m.clock_ok, m.images.len()), (-5 * 3600, true, 5));
+        assert_eq!(m.mode, Some(Mode::Lite));
         let pairs = m.pairs();
         let seen: Vec<(&str, &str, &str, bool)> =
             pairs.iter().map(|p| (p.current.service.as_str(), p.base.version.as_str(), p.current.version.as_str(), p.changed())).collect();
@@ -194,7 +230,7 @@ IMAGEN=api|c|nueva|51|90|40|30|80|200|1|||0|0\n";
     #[test]
     fn sin_muestras_y_servidor_anterior() {
         let m = parse_report("PROTOCOLO=1\nAHORA=100\nDESDE=0\nULTIMA=0\nRELOJ=no\n").unwrap();
-        assert!(m.images.is_empty() && !m.clock_ok && m.pairs().is_empty());
+        assert!(m.images.is_empty() && !m.clock_ok && m.pairs().is_empty() && m.mode.is_none());
         assert!(parse_report("Uso: holos-medir.sh").unwrap_err().to_string().contains(OUTDATED));
     }
 
