@@ -3,13 +3,13 @@
 use crate::control::safe_path;
 use crate::ssh::Ssh;
 use crate::status::parse_offset;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::collections::HashMap;
 
 pub const NOT_INSTALLED: &str = "El servidor no tiene instalada la medición";
 pub const OUTDATED: &str = "El script de medición del servidor es anterior a esta versión de la app";
-/// Se ejecuta en el servidor, desde la carpeta de HolosCoreOps.
-pub const INSTALL_COMMAND: &str = "sudo bash scripts/medicion/instalar.sh";
+/// Compose deja en cada contenedor la carpeta desde la que se levantó: ahí está el instalador.
+const PROJECT_DIR: &str = r#"docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' holos-api"#;
 /// Muestras en reposo para tomar una versión como referencia. El servidor mide media hora al día (seis muestras,
 /// una cada 5 minutos) y tras un arranque las primeras no cuentan.
 pub const MIN_REST_SAMPLES: u32 = 4;
@@ -29,6 +29,14 @@ impl Mode {
             Mode::Normal => "normal",
         }
     }
+}
+
+/// Lo que se puede cambiar en el servidor desde la pestaña Mejoras.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Mode(Mode),
+    Install,
+    Uninstall,
 }
 
 /// Lo medido de una versión (una imagen) de un servicio.
@@ -172,11 +180,26 @@ async fn installed_script(ssh: &Ssh) -> Result<String> {
     Ok(script)
 }
 
-pub async fn set_mode(ssh: &Ssh, mode: Mode) -> Result<()> {
-    let script = installed_script(ssh).await?;
-    let out = ssh.run_sudo(&format!("{script} --modo {}", mode.word())).await?;
+fn install_command(project_dir: &str) -> Result<String> {
+    let dir = project_dir.trim();
+    ensure!(safe_path(dir), "No se encontró la carpeta de HolosCoreOps en el servidor. ¿Está en marcha la API?");
+    Ok(format!("bash {dir}/scripts/medicion/instalar.sh"))
+}
+
+/// Quita la tarea y el script; lo ya medido (`/var/lib/holos-medicion`) se conserva.
+fn uninstall_command(script: &str) -> String {
+    format!("rm -f /etc/cron.d/holos-medicion /etc/logrotate.d/holos-medicion {script}")
+}
+
+pub async fn apply(ssh: &Ssh, change: Change) -> Result<()> {
+    let (command, what) = match change {
+        Change::Mode(mode) => (format!("{} --modo {}", installed_script(ssh).await?, mode.word()), "cambiar el modo"),
+        Change::Install => (install_command(&ssh.run_sudo(PROJECT_DIR).await?.stdout)?, "instalar la medición"),
+        Change::Uninstall => (uninstall_command(&installed_script(ssh).await?), "quitar la medición"),
+    };
+    let out = ssh.run_sudo(&command).await?;
     if out.exit_code != Some(0) {
-        bail!("El servidor no pudo cambiar el modo: {}", out.stderr.lines().last().unwrap_or("").trim());
+        bail!("El servidor no pudo {what}: {}", out.stderr.lines().last().unwrap_or("").trim());
     }
     Ok(())
 }
@@ -232,6 +255,16 @@ IMAGEN=api|c|nueva|51|90|40|30|80|200|1|||0|0\n";
         let m = parse_report("PROTOCOLO=1\nAHORA=100\nDESDE=0\nULTIMA=0\nRELOJ=no\n").unwrap();
         assert!(m.images.is_empty() && !m.clock_ok && m.pairs().is_empty() && m.mode.is_none());
         assert!(parse_report("Uso: holos-medir.sh").unwrap_err().to_string().contains(OUTDATED));
+    }
+
+    #[test]
+    fn instalar_y_quitar() {
+        assert_eq!(install_command("/home/u/HolosCoreOps\n").unwrap(), "bash /home/u/HolosCoreOps/scripts/medicion/instalar.sh");
+        // Sin contenedor, Docker no responde nada; una ruta rara no se ejecuta.
+        assert!(install_command("").is_err());
+        assert!(install_command("/home/u;reboot").is_err());
+        let remove = uninstall_command("/home/u/h/holos-medir.sh");
+        assert!(remove.ends_with(" /home/u/h/holos-medir.sh") && !remove.contains("/var/lib"));
     }
 
     #[test]

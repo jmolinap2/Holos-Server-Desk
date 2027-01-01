@@ -1,5 +1,5 @@
 // Pestaña Mejoras: lo que mide el servidor de cada servicio, versión anterior contra la actual.
-import { T, Card, Line, Note, SecondaryButton, Segmented } from "widgets.slint";
+import { T, Card, Line, Note, PrimaryButton, SecondaryButton, Segmented } from "widgets.slint";
 
 export struct Metric {
     label: string,
@@ -48,13 +48,15 @@ export component MejorasView inherits VerticalLayout {
     in property <string> detail;
     in property <string> warning;
     in property <string> report;
-    in property <string> install-command;
+    in-out property <bool> confirm-remove;
     in property <[ServiceCard]> cards;
     // -1 = el servidor no tiene modos, 0 = lite, 1 = normal
     in property <int> mode: -1;
     callback copy(string);
     callback reload();
     callback set-mode(int);
+    callback install();
+    callback uninstall();
     spacing: 12px;
 
     if root.message != "": Card {
@@ -81,16 +83,11 @@ export component MejorasView inherits VerticalLayout {
             spacing: 12px;
             Text { text: "La medición no está instalada"; color: T.text-primary; font-size: T.headline; font-weight: 600; wrap: word-wrap; }
             Note { text: "Guarda la memoria, el peso de las imágenes, los errores y los reinicios de cada versión. Instálala antes del próximo pase para tener con qué comparar."; }
-            Note { text: "En el servidor, desde la carpeta de HolosCoreOps:"; }
-            Rectangle {
-                background: T.inset;
-                border-radius: T.r-m;
-                VerticalLayout {
-                    padding: 12px;
-                    Note { text: root.install-command; color: T.text-primary; }
-                }
+            PrimaryButton {
+                text: root.loading ? "Espera…" : "Instalar la medición";
+                enabled: !root.loading;
+                clicked => { root.install(); }
             }
-            SecondaryButton { text: "Copiar la orden"; clicked => { root.copy(root.install-command); } }
         }
     }
 
@@ -145,5 +142,29 @@ export component MejorasView inherits VerticalLayout {
         color: T.text-tertiary;
         font-size: T.label;
         wrap: word-wrap;
+    }
+
+    if root.state == 1 && !root.confirm-remove: SecondaryButton {
+        text: "Quitar la medición";
+        danger: true;
+        enabled: !root.loading;
+        clicked => { root.confirm-remove = true; }
+    }
+    if root.state == 1 && root.confirm-remove: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            Note { text: "El servidor dejará de medir. Lo ya guardado se conserva y vuelve a verse si la instalas otra vez."; }
+            HorizontalLayout {
+                spacing: 8px;
+                SecondaryButton { text: "Cancelar"; clicked => { root.confirm-remove = false; } }
+                SecondaryButton {
+                    text: "Sí, quitar";
+                    danger: true;
+                    enabled: !root.loading;
+                    clicked => { root.confirm-remove = false; root.uninstall(); }
+                }
+            }
+        }
     }
 }

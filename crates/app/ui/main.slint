@@ -108,11 +108,13 @@ export component MainWindow inherits Window {
     in property <string> m-detail;
     in property <string> m-warning;
     in property <string> m-report;
-    in property <string> m-install-command;
+    in-out property <bool> m-confirm-remove: false;
     in property <[ServiceCard]> m-cards;
     in property <int> m-mode: -1;
     callback load-measurement();
     callback set-measurement-mode(int);
+    callback install-measurement();
+    callback uninstall-measurement();
     property <bool> refreshing: root.busy || (root.tab == 3 && root.m-loading);
 
     // Horario: `saved` es lo que tiene el servidor; `form`, lo que se está editando
@@ -205,11 +207,13 @@ export component MainWindow inherits Window {
         if (root.toast != "") { root.toast = ""; return true; }
         if (root.confirm-delete != "") { root.confirm-delete = ""; return true; }
         if (root.confirm-run) { root.confirm-run = false; return true; }
+        if (root.m-confirm-remove) { root.m-confirm-remove = false; return true; }
         if (root.tab != 0) { root.tab = 0; return true; }
         return false;
     }
     changed tab => {
         keys.focus();
+        root.m-confirm-remove = false;
         // La medición se lee al abrir su pestaña: no gasta datos si no se mira.
         if (root.tab == 3) { root.load-measurement(); }
     }
@@ -667,7 +671,9 @@ export component MainWindow inherits Window {
                         detail: root.m-detail;
                         warning: root.m-warning;
                         report: root.m-report;
-                        install-command: root.m-install-command;
+                        confirm-remove <=> root.m-confirm-remove;
+                        install => { root.install-measurement(); }
+                        uninstall => { root.uninstall-measurement(); }
                         cards: root.m-cards;
                         mode: root.m-mode;
                         set-mode(i) => { root.set-measurement-mode(i); }
